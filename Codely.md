@@ -62,7 +62,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ## 5. 工程相关工具
 
-Flutter : C:\flutter-sdk
+Flutter : E:\flutter-sdk
 Android SDK : D:\Android\SDK
 JDK : D:\Android\jdk-17.0.19+10
 
