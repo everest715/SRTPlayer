@@ -46,3 +46,7 @@ app.*.map.json
 android/build/
 
 .codely-cli/
+
+# 本地运行产物
+/debug_db.db
+/.codegraph/
