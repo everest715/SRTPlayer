@@ -16,12 +16,23 @@ class AppDatabase {
 
     return openDatabase(
       path,
-      version: 4,
+      version: 5,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
       onCreate: (db, version) async {
-        await db.execute('''
+        await _createTables(db);
+      },
+      // 不考虑历史数据迁移：表结构变更时直接重建，避免旧库字段不一致。
+      onUpgrade: (db, oldVersion, newVersion) async {
+        await _dropTables(db);
+        await _createTables(db);
+      },
+    );
+  }
+
+  static Future<void> _createTables(Database db) async {
+    await db.execute('''
           CREATE TABLE folders (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
@@ -29,7 +40,7 @@ class AppDatabase {
             sortOrder INTEGER NOT NULL DEFAULT 0
           )
         ''');
-        await db.execute('''
+    await db.execute('''
           CREATE TABLE audio_files (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             fileName TEXT NOT NULL,
@@ -43,7 +54,7 @@ class AppDatabase {
             FOREIGN KEY (folderId) REFERENCES folders(id) ON DELETE CASCADE
           )
         ''');
-        await db.execute('''
+    await db.execute('''
           CREATE TABLE sentences (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             audioFileId INTEGER NOT NULL,
@@ -56,10 +67,10 @@ class AppDatabase {
             FOREIGN KEY (audioFileId) REFERENCES audio_files(id) ON DELETE CASCADE
           )
         ''');
-        await db.execute(
-          'CREATE INDEX idx_sentences_audio ON sentences(audioFileId)',
-        );
-        await db.execute('''
+    await db.execute(
+      'CREATE INDEX idx_sentences_audio ON sentences(audioFileId)',
+    );
+    await db.execute('''
           CREATE TABLE play_progress (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             audioFileId INTEGER NOT NULL UNIQUE,
@@ -68,7 +79,7 @@ class AppDatabase {
             FOREIGN KEY (audioFileId) REFERENCES audio_files(id) ON DELETE CASCADE
           )
         ''');
-        await db.execute('''
+    await db.execute('''
           CREATE TABLE speed_settings (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             audioFileId INTEGER NOT NULL UNIQUE,
@@ -76,7 +87,7 @@ class AppDatabase {
             FOREIGN KEY (audioFileId) REFERENCES audio_files(id) ON DELETE CASCADE
           )
         ''');
-        await db.execute('''
+    await db.execute('''
           CREATE TABLE word_notes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             sentenceId INTEGER NOT NULL,
@@ -86,54 +97,22 @@ class AppDatabase {
             FOREIGN KEY (sentenceId) REFERENCES sentences(id) ON DELETE CASCADE
           )
         ''');
-        await db.execute(
-          'CREATE INDEX idx_word_notes_sentence ON word_notes(sentenceId)',
-        );
-      },
-      onUpgrade: (db, oldVersion, newVersion) async {
-        if (oldVersion < 2) {
-          // Create folders table
-          await db.execute('''
-            CREATE TABLE folders (
-              id INTEGER PRIMARY KEY AUTOINCREMENT,
-              name TEXT NOT NULL,
-              createdAt TEXT NOT NULL,
-              sortOrder INTEGER NOT NULL DEFAULT 0
-            )
-          ''');
-          // Rename audio_files to audio_files_old
-          await db.execute('ALTER TABLE audio_files RENAME TO audio_files_old');
-          // Create new audio_files with folderId column
-          await db.execute('''
-            CREATE TABLE audio_files (
-              id INTEGER PRIMARY KEY AUTOINCREMENT,
-              fileName TEXT NOT NULL,
-              audioUri TEXT NOT NULL,
-              srtUri TEXT,
-              createdAt TEXT NOT NULL,
-              lastPlayedAt TEXT,
-              status TEXT NOT NULL DEFAULT 'normal',
-              folderId INTEGER,
-              durationMs INTEGER,
-              FOREIGN KEY (folderId) REFERENCES folders(id) ON DELETE CASCADE
-            )
-          ''');
-          // Copy data from old to new (folderId will be NULL for existing records)
-          await db.execute('''
-            INSERT INTO audio_files (id, fileName, audioUri, srtUri, createdAt, lastPlayedAt, status)
-            SELECT id, fileName, audioUri, srtUri, createdAt, lastPlayedAt, status
-            FROM audio_files_old
-          ''');
-          // Drop the old table
-          await db.execute('DROP TABLE audio_files_old');
-        }
-        if (oldVersion < 3) {
-          await db.execute('ALTER TABLE audio_files ADD COLUMN durationMs INTEGER');
-        }
-        if (oldVersion < 4) {
-          await db.execute('ALTER TABLE sentences ADD COLUMN completed INTEGER NOT NULL DEFAULT 0');
-        }
-      },
+    await db.execute(
+      'CREATE INDEX idx_word_notes_sentence ON word_notes(sentenceId)',
     );
+  }
+
+  static Future<void> _dropTables(Database db) async {
+    // 先删子表再删父表，避免外键约束报错
+    for (final table in [
+      'word_notes',
+      'play_progress',
+      'speed_settings',
+      'sentences',
+      'audio_files',
+      'folders',
+    ]) {
+      await db.execute('DROP TABLE IF EXISTS $table');
+    }
   }
 }
