@@ -487,6 +487,11 @@ class _StudioState extends State<Studio> {
                   ),
               ],
             ),
+            if (plan.unit != UnitKind.passage) ...[
+              toggle('自适应跟读', plan.adaptive, (v) => plan.adaptive = v),
+              if (plan.adaptive)
+                const Text('仅整句跟随原音时生效。按反馈加练并记住每句速度。很熟练会跳到下一句。'),
+            ],
             if (plan.unit == UnitKind.phrase) ...[
               ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -1019,6 +1024,24 @@ class _PracticeViewState extends State<PracticeView>
                                   color: theme.colorScheme.error,
                                 ),
                               ),
+                            if (controls && t.canAdapt)
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  for (final level in ResponseLevel.values)
+                                    TextButton(
+                                      onPressed: () => t.respond(level),
+                                      child: Text(
+                                        const [
+                                          '太快了 −0.1',
+                                          '没跟上',
+                                          '基本跟上 +0.05',
+                                          '很熟练 · 下一句',
+                                        ][level.index],
+                                      ),
+                                    ),
+                                ],
+                              ),
                             if (controls)
                               Wrap(
                                 alignment: WrapAlignment.center,
@@ -1060,7 +1083,7 @@ class _PracticeViewState extends State<PracticeView>
                       tooltip: '减速',
                       onPressed: t.speedIndex <= 0
                           ? null
-                          : () => t.changeSpeed(speeds[t.speedIndex - 1]),
+                          : () => t.changeSpeed(t.options[t.speedIndex - 1]),
                       icon: const Icon(Icons.remove_circle_outline),
                     ),
                     TextButton(
@@ -1070,14 +1093,14 @@ class _PracticeViewState extends State<PracticeView>
                       child: Text(
                         p.overrideRate == null
                             ? '${t.speed}×'
-                            : '${t.speed}× · 恢复方案',
+                            : '${t.speed}× · 恢复默认',
                       ),
                     ),
                     IconButton(
                       tooltip: '加速',
-                      onPressed: t.speedIndex >= speeds.length - 1
+                      onPressed: t.speedIndex >= t.options.length - 1
                           ? null
-                          : () => t.changeSpeed(speeds[t.speedIndex + 1]),
+                          : () => t.changeSpeed(t.options[t.speedIndex + 1]),
                       icon: const Icon(Icons.add_circle_outline),
                     ),
                     IconButton.filledTonal(

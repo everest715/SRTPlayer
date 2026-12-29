@@ -83,7 +83,7 @@ class Plan {
   String name;
   List<Round> rounds;
   int ready, tail, gap, lead, pad, groupSize, cycles;
-  bool intro, finale, awake, buildUp, approximate;
+  bool intro, finale, awake, buildUp, approximate, adaptive;
   Review review;
   UnitKind unit;
   Plan(
@@ -96,6 +96,7 @@ class Plan {
     this.pad = 150,
     this.groupSize = 5,
     this.cycles = 1,
+    this.adaptive = false,
     this.buildUp = false,
     this.approximate = false,
     this.intro = false,
@@ -176,6 +177,7 @@ class Plan {
     'pad': pad,
     'group': groupSize,
     'cycles': cycles,
+    'adaptive': adaptive,
     'buildUp': buildUp,
     'approximate': approximate,
     'intro': intro,
@@ -206,6 +208,7 @@ class Plan {
       pad: value('pad', 1000),
       groupSize: value('group', 10, 2),
       cycles: value('cycles', 10, 1),
+      adaptive: m['adaptive'] ?? false,
       buildUp: m['buildUp'] ?? false,
       approximate: m['approximate'] ?? false,
       intro: m['intro'],

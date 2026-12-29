@@ -40,13 +40,23 @@ class DailyTotals {
   };
 }
 
+enum ResponseLevel { fast, missed, followed, fluent }
+
+final adaptiveRates = [for (int i = 10; i <= 40; i++) i / 20];
+
 class Record {
+  double? preferred;
+
   int listens = 0, unclassified = 0;
   int count = 0, extra = 0, hidden = 0, normal = 0, last = 0;
   double fastest = 0;
   bool hard = false, mastered = false;
   Record();
   Record.parse(Map m) {
+    preferred = (m['preferred'] as num?)?.toDouble();
+    if (preferred != null && !adaptiveRates.contains(preferred)) {
+      throw const FormatException('无效练习速度');
+    }
     count = m['count'];
     listens = m['listens'] ?? 0;
     unclassified = m['unclassified'] ?? 0;
@@ -66,6 +76,7 @@ class Record {
     mastered = m['mastered'];
   }
   Map<String, dynamic> toJson() => {
+    'preferred': preferred,
     'count': count,
     'listens': listens,
     'unclassified': unclassified,
@@ -111,7 +122,7 @@ class RoundPosition {
       (k, v) => rates[int.parse(k)] = (v as num).toDouble(),
     );
     for (final rate in [overrideRate, lowestRate, ...rates.values]) {
-      if (rate != null && !speeds.contains(rate)) {
+      if (rate != null && !adaptiveRates.contains(rate)) {
         throw const FormatException('无效播放速度');
       }
     }
@@ -250,11 +261,47 @@ class Training extends ChangeNotifier {
     );
   }
 
-  double get speed => p.overrideRate ?? clip.rule.speed;
-  int get speedIndex => speeds.indexOf(speed);
+  bool get canAdapt =>
+      plan.adaptive &&
+      !continuous &&
+      !looping &&
+      !clip.review &&
+      clip.phrase == null &&
+      clip.rule.practice == Practice.shadow;
+  double get speed =>
+      p.overrideRate ??
+      (canAdapt ? records[clip.first]?.preferred : null) ??
+      clip.rule.speed;
+  List<double> get options => plan.adaptive ? adaptiveRates : speeds;
+  int get speedIndex => options.indexOf(speed);
+
+  void respond(ResponseLevel level) {
+    if (!canAdapt || done || _closed) return;
+    final current = speed;
+    final r = record(sentence);
+    if (level == ResponseLevel.fluent) {
+      r.preferred = 1;
+      next();
+      return;
+    }
+    final delta = switch (level) {
+      ResponseLevel.fast => -2,
+      ResponseLevel.followed => 1,
+      _ => 0,
+    };
+    r.preferred = ((current * 20).round() + delta).clamp(10, 40) / 20;
+    p.overrideRate = null;
+    if (level == ResponseLevel.fast || level == ResponseLevel.missed) {
+      again();
+    } else {
+      _move(p.cursor, Phase.ready, plan.ready, repeat: true);
+    }
+  }
 
   void changeSpeed(double? rate) {
-    if (_closed || done || (rate != null && !speeds.contains(rate))) return;
+    if (_closed || done || (rate != null && !adaptiveRates.contains(rate))) {
+      return;
+    }
     final previous = speed;
     p.overrideRate = rate;
     if (p.phase == Phase.audio || p.phase == Phase.answer) {

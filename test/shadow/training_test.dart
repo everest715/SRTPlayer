@@ -552,4 +552,30 @@ void main() {
       task.dispose();
     },
   );
+  test(
+    'adaptive feedback repeats without consuming a step and is scoped to each sentence',
+    () async {
+      plan.adaptive = true;
+      t.resume();
+      await tick();
+      e.end.add(null);
+      await tick();
+      expect(t.canAdapt, true);
+      t.respond(ResponseLevel.fast);
+      await tick();
+      expect(t.speed, .9);
+      expect(t.p.repeat, true);
+      t.respond(ResponseLevel.followed);
+      await tick();
+      expect(t.speed, .95);
+      expect(Record.parse(t.record(0).toJson()).preferred, .95);
+      t.respond(ResponseLevel.missed);
+      expect(t.record(0).hard, true);
+      t.respond(ResponseLevel.fluent);
+      await tick();
+      expect(t.sentence, 1);
+      expect(t.speed, .8);
+      expect(t.record(1).preferred, isNull);
+    },
+  );
 }
