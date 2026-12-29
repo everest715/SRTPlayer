@@ -161,7 +161,7 @@ class MainActivity : FlutterActivity() {
             ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "导入"
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
         val fields = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            OpenableColumns.DISPLAY_NAME, OpenableColumns.MIME_TYPE)
+            OpenableColumns.DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
         val cursor = contentResolver.query(children, fields, null, null, null)
             ?: error("无法读取目录")
         cursor.use {
