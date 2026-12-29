@@ -4,102 +4,106 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
 import '../../../core/parser/srt_parser.dart';
 import '../../../core/storage/audio_file_repository.dart';
-import '../../../core/storage/sentence_repository.dart';
+import '../../../core/storage/audio_library.dart';
 import '../../../models/audio_file.dart';
-import '../../../models/sentence.dart';
 
 class FileImportResult {
   final AudioFile? audioFile;
   final List<SrtParseError> errors;
   final String? duplicateName;
-
-  FileImportResult({this.audioFile, this.errors = const [], this.duplicateName});
-
+  FileImportResult({
+    this.audioFile,
+    this.errors = const [],
+    this.duplicateName,
+  });
   bool get isDuplicate => duplicateName != null;
 }
 
 class FileImportService {
-  final AudioFileRepository _audioFileRepo;
-  final SentenceRepository _sentenceRepo;
-
-  FileImportService(this._audioFileRepo, this._sentenceRepo);
+  final AudioFileRepository repo;
+  FileImportService(this.repo);
 
   Future<FileImportResult?> importAudioWithSrt() async {
-    final audioResult = await FilePicker.platform.pickFiles(
-      type: FileType.audio,
-      allowMultiple: false,
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.any,
+      allowMultiple: true,
     );
-    if (audioResult == null || audioResult.files.isEmpty) return null;
-
-    final audioFile = audioResult.files.first;
-    final audioPath = audioFile.path!;
-    final fileName = p.basenameWithoutExtension(audioPath);
-
-    // Skip if audio with same name already exists
-    final existingFiles = await _audioFileRepo.getAll();
-    if (existingFiles.any((f) => f.fileName == fileName)) {
-      return FileImportResult(duplicateName: fileName);
+    if (picked == null || picked.files.isEmpty) return null;
+    final audio = picked.files.where(
+      (f) => f.extension?.toLowerCase() == 'mp3',
+    );
+    if (audio.length != 1) throw const FormatException('请选择一个 MP3，可同时选择同名 SRT');
+    final path = audio.single.path!;
+    final name = p.basenameWithoutExtension(audio.single.name);
+    if ((await repo.getAll()).any((f) => f.fileName == name)) {
+      return FileImportResult(duplicateName: name);
     }
-
-    final audioDir = p.dirname(audioPath);
-    final srtPath = p.join(audioDir, '$fileName.srt');
-    String? srtUri;
-    String? srtContent;
-
-    if (File(srtPath).existsSync()) {
-      srtUri = srtPath;
-      srtContent = await File(srtPath).readAsString();
+    final selected = matchingSubtitle(picked.files, name);
+    String? sub = selected?.path;
+    if (sub == null && !Platform.isAndroid && !Platform.isIOS) {
+      final sibling = p.join(p.dirname(path), '$name.srt');
+      if (await File(sibling).exists()) sub = sibling;
     }
-
-    if (srtContent == null) {
-      final srtResult = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['srt'],
-        allowMultiple: false,
+    if (sub == null) {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.any,
+        dialogTitle: '选择 SRT 字幕',
       );
-      if (srtResult != null && srtResult.files.isNotEmpty) {
-        srtUri = srtResult.files.first.path!;
-        srtContent = await File(srtUri!).readAsString();
+      if (result == null || result.files.isEmpty) return null;
+      if (result.files.first.extension?.toLowerCase() != 'srt') {
+        throw const FormatException('请选择 SRT 文件');
       }
+      sub = result.files.first.path!;
     }
-
-    if (srtContent == null) return null;
-
-    final parseResult = SrtParser.parseWithErrors(srtContent);
-    if (parseResult.entries.isEmpty && srtContent.trim().isNotEmpty) {
-      throw Exception('SRT 解析失败：没有有效的字幕条目');
-    }
-
-    int? durationMs;
-    try {
-      final tmpPlayer = AudioPlayer();
-      await tmpPlayer.setFilePath(audioPath);
-      durationMs = tmpPlayer.duration?.inMilliseconds;
-      await tmpPlayer.dispose();
-    } catch (_) {
-      // 获取时长失败不影响导入
-    }
-
-    final dbAudioFile = AudioFile(
-      fileName: fileName,
-      audioUri: audioPath,
-      srtUri: srtUri,
-      durationMs: durationMs,
-      createdAt: DateTime.now(),
-    );
-    final savedFile = await _audioFileRepo.create(dbAudioFile);
-
-    final sentences = parseResult.entries.map((e) => Sentence(
-      audioFileId: savedFile.id!,
-      index: e.index,
-      startTimeMs: e.startTimeMs,
-      endTimeMs: e.endTimeMs,
-      text: e.text,
-    )).toList();
-    await _sentenceRepo.saveAll(sentences);
-
-    return FileImportResult(audioFile: savedFile, errors: parseResult.errors);
+    return importPair(path, sub, name);
   }
 
+  static PlatformFile? matchingSubtitle(
+    List<PlatformFile> files,
+    String name,
+  ) => files
+      .where(
+        (f) =>
+            f.extension?.toLowerCase() == 'srt' &&
+            p.basenameWithoutExtension(f.name) == name,
+      )
+      .firstOrNull;
 
+  Future<FileImportResult> importPair(
+    String audio,
+    String srt,
+    String name, {
+    int? folderId,
+  }) async {
+    final parsed = SrtParser.parseWithErrors(await File(srt).readAsString());
+    if (parsed.entries.isEmpty) {
+      throw FormatException(
+        parsed.errors.isEmpty ? '字幕为空' : parsed.errors.join('\n'),
+      );
+    }
+    final player = AudioPlayer();
+    int? duration;
+    try {
+      duration = (await player.setFilePath(audio))?.inMilliseconds;
+    } finally {
+      await player.dispose();
+    }
+    final uri = await AudioLibrary.store(audio);
+    try {
+      final file = await repo.createWithSentences(
+        AudioFile(
+          fileName: name,
+          audioUri: uri,
+          folderId: folderId,
+          createdAt: DateTime.now(),
+          durationMs: duration,
+        ),
+        parsed.entries,
+      );
+      return FileImportResult(audioFile: file, errors: parsed.errors);
+    } catch (_) {
+      await AudioLibrary.remove(uri);
+      rethrow;
+    }
+  }
 }

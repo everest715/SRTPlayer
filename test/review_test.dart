@@ -1,3 +1,6 @@
+import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:srt_player/features/files/data/file_import_service.dart';
 import 'package:srt_player/core/router/app_router.dart';
 import 'package:srt_player/app.dart';
 import 'dart:async';
@@ -12,6 +15,7 @@ import 'package:srt_player/models/sentence.dart';
 import 'package:srt_player/models/play_progress.dart';
 import 'package:srt_player/core/storage/audio_file_repository.dart';
 import 'package:srt_player/core/storage/database.dart';
+import 'package:srt_player/core/storage/audio_library.dart';
 import 'package:srt_player/core/storage/sentence_repository.dart';
 import 'package:srt_player/core/storage/speed_setting_repository.dart';
 import 'package:srt_player/core/storage/play_progress_repository.dart';
@@ -287,6 +291,18 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('选择文件夹'), findsNothing);
   });
+  test('B15 pair by name across picker cache paths', () {
+    final files = [
+      PlatformFile(name: 'a.mp3', path: '/cache/1/a.mp3', size: 0),
+      PlatformFile(name: 'b.srt', path: '/cache/2/b.srt', size: 0),
+      PlatformFile(name: 'a.SRT', path: '/cache/3/a.SRT', size: 0),
+    ];
+    expect(
+      FileImportService.matchingSubtitle(files, 'a')?.path,
+      '/cache/3/a.SRT',
+    );
+    expect(FileImportService.matchingSubtitle(files, 'c'), isNull);
+  });
   test(
     'natural completion advances, manual loop repeats, disabling continuous stops',
     () async {
@@ -331,6 +347,29 @@ void main() {
     expect(getState().status, PlayerPlaybackStatus.idle);
     expect(sound.starts, [2000]);
   });
+  test(
+    'B15 durable audio survives cache loss and cleanup protects source files',
+    () async {
+      final root = Directory.systemTemp.createTempSync('srt_library_');
+      addTearDown(() => root.deleteSync(recursive: true));
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'),
+            (call) async => root.path,
+          );
+      final original = File('${root.path}/lesson.mp3')
+        ..writeAsBytesSync([1, 2, 3]);
+      final cached = original.copySync('${root.path}/cache.mp3');
+      final uri = await AudioLibrary.store(cached.path);
+      cached.deleteSync();
+      final managed = File(await AudioLibrary.resolve(uri));
+      expect(managed.readAsBytesSync(), [1, 2, 3]);
+      await AudioLibrary.remove(uri);
+      await AudioLibrary.remove(original.path);
+      expect(managed.existsSync(), isFalse);
+      expect(original.existsSync(), isTrue);
+    },
+  );
   test('B08 concurrent inserts and empty file', () async {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;

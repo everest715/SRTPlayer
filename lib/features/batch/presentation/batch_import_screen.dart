@@ -71,7 +71,6 @@ class _BatchImportScreenState extends ConsumerState<BatchImportScreen> {
 
       final service = BatchImportService(
         ref.read(audioFileRepositoryProvider),
-        ref.read(sentenceRepositoryProvider),
       );
       final importResult = await service.importFolder(folderPath, folderId: importFolderId);
 

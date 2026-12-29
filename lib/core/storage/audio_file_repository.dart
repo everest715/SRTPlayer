@@ -1,6 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 import '../../models/audio_file.dart';
 import 'database.dart';
+import 'audio_library.dart';
 import '../parser/srt_parser.dart';
 
 class AudioFileRepository {
@@ -66,7 +67,9 @@ class AudioFileRepository {
 
   Future<void> delete(int id) async {
     final db = await _db();
+    final file = await getById(id);
     await db.delete('audio_files', where: 'id = ?', whereArgs: [id]);
+    if (file != null) await AudioLibrary.remove(file.audioUri);
   }
 
   Future<List<AudioFile>> getByFolderId(int? folderId) async {

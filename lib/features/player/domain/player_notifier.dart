@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import '../../../core/storage/audio_library.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/audio/audio_player_service.dart';
@@ -104,7 +105,7 @@ class PlayerNotifier extends AsyncNotifier<PlayerState> {
       final pos = progress?.positionMs ?? 0;
       final prefs = await SharedPreferences.getInstance();
       if (id != _generation) return;
-      await _audio.setUrl(file.audioUri);
+      await _audio.setUrl(await AudioLibrary.resolve(file.audioUri));
       await _audio.setSpeed(speed);
       if (id != _generation) return;
       state = AsyncData(

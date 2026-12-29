@@ -24,17 +24,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     try {
       final importService = FileImportService(
         ref.read(audioFileRepositoryProvider),
-        ref.read(sentenceRepositoryProvider),
       );
       final result = await importService.importAudioWithSrt();
-      if (result != null) {
+      if (mounted && result != null) {
         if (result.isDuplicate) {
           Fluttertoast.showToast(msg: '「${result.duplicateName}」已存在，已跳过导入');
           return;
         }
         if (result.errors.isNotEmpty) {
           Fluttertoast.showToast(
-            msg: '导入完成，${result.errors.length} 条字幕解析异常',
+            msg: '跳过 ${result.errors.length} 条异常字幕，${result.errors.first}',
             toastLength: Toast.LENGTH_LONG,
           );
         }
@@ -61,7 +60,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             decoration: const InputDecoration(hintText: '文件夹名称'),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(null), child: const Text('取消')),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(null),
+              child: const Text('取消'),
+            ),
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
               child: const Text('创建'),
@@ -89,7 +91,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         title: const Text('删除确认'),
         content: Text('确定要删除文件夹「${folder.name}」吗？\n其中的 $audioCount 个音频将一并删除。'),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             style: TextButton.styleFrom(foregroundColor: Colors.red),
@@ -144,14 +149,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.headphones, size: 80, color: Theme.of(context).colorScheme.primary.withOpacity(0.5)),
+                  Icon(
+                    Icons.headphones,
+                    size: 80,
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.primary.withValues(alpha: 0.5),
+                  ),
                   const SizedBox(height: 16),
-                  Text('选择 MP3 与字幕', style: Theme.of(context).textTheme.headlineSmall),
+                  Text(
+                    '选择 MP3，可同时选择同名 SRT',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
                   const SizedBox(height: 24),
                   FilledButton.icon(
                     onPressed: _importing ? null : _importFile,
                     icon: const Icon(Icons.file_upload),
-                    label: const Text('导入音频'),
+                    label: const Text('导入音频和字幕'),
                   ),
                 ],
               ),
@@ -192,7 +206,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       },
       onAcceptWithDetails: (details) async {
         setState(() => _dragOverFolderId = null);
-        await ref.read(audioFileRepositoryProvider).updateFolderId(details.data, folder.id);
+        await ref
+            .read(audioFileRepositoryProvider)
+            .updateFolderId(details.data, folder.id);
         ref.invalidate(audioFileListProvider);
         ref.invalidate(folderAudioCountProvider(folder.id!));
       },
@@ -210,7 +226,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           confirmDismiss: (_) => _confirmDeleteFolder(folder, count),
           onDismissed: (_) {},
           child: Container(
-            color: isHovered ? Theme.of(context).colorScheme.primaryContainer : null,
+            color: isHovered
+                ? Theme.of(context).colorScheme.primaryContainer
+                : null,
             child: ListTile(
               leading: Icon(
                 isHovered ? Icons.folder_open : Icons.folder,
@@ -252,10 +270,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
       childWhenDragging: Opacity(
         opacity: 0.5,
-        child: _AudioFileListTile(file: file, onTap: () => context.push('/player/${file.id}')),
+        child: _AudioFileListTile(
+          file: file,
+          onTap: () => context.push('/player/${file.id}'),
+        ),
       ),
       onDragEnd: (_) => setState(() => _dragOverFolderId = null),
-      child: _AudioFileListTile(file: file, onTap: () => context.push('/player/${file.id}')),
+      child: _AudioFileListTile(
+        file: file,
+        onTap: () => context.push('/player/${file.id}'),
+      ),
     );
   }
 }
@@ -273,7 +297,10 @@ class _AudioFileListTile extends ConsumerWidget {
         title: const Text('删除确认'),
         content: Text('确定要删除「${file.fileName}」吗？\n相关字幕、进度和笔记将一并删除。'),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             style: TextButton.styleFrom(foregroundColor: Colors.red),
@@ -311,20 +338,27 @@ class _AudioFileListTile extends ConsumerWidget {
           file.status == 'offline'
               ? Icons.cloud_off
               : isCompleted
-                  ? Icons.check_circle
-                  : Icons.audiotrack,
+              ? Icons.check_circle
+              : Icons.audiotrack,
           color: file.status == 'offline'
               ? Colors.grey
               : isCompleted
-                  ? Colors.green
-                  : null,
+              ? Colors.green
+              : null,
         ),
         title: Text(file.fileName),
         subtitle: file.lastPlayedAt != null
-            ? Text('上次：${file.lastPlayedAt!.month}/${file.lastPlayedAt!.day} ${file.lastPlayedAt!.hour}:${file.lastPlayedAt!.minute.toString().padLeft(2, '0')}')
+            ? Text(
+                '上次：${file.lastPlayedAt!.month}/${file.lastPlayedAt!.day} ${file.lastPlayedAt!.hour}:${file.lastPlayedAt!.minute.toString().padLeft(2, '0')}',
+              )
             : null,
         trailing: file.durationMs != null
-            ? Text(formatDuration(file.durationMs), style: TextStyle(color: Theme.of(context).textTheme.bodySmall?.color))
+            ? Text(
+                formatDuration(file.durationMs),
+                style: TextStyle(
+                  color: Theme.of(context).textTheme.bodySmall?.color,
+                ),
+              )
             : null,
         onTap: file.status == 'offline' ? null : onTap,
       ),
