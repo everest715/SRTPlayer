@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluttertoast/fluttertoast.dart';
-import '../../../providers/app_providers.dart';
+import '../../../models/sentence.dart';
 import '../domain/player_notifier.dart';
 import 'sentence_card.dart';
 import 'control_bar.dart';
@@ -145,7 +145,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 }
 
 class _SentenceProgressBar extends StatelessWidget {
-  final dynamic sentence;
+  final Sentence? sentence;
   final int positionMs;
   final ValueChanged<int> onSeek;
 
@@ -157,11 +157,12 @@ class _SentenceProgressBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (sentence == null) return const SizedBox.shrink();
-
-    final startMs = sentence.startTimeMs as int;
-    final endMs = sentence.endTimeMs as int;
-    final durationMs = (endMs - startMs).clamp(1, endMs);
+    final line = sentence;
+    if (line == null || line.endTimeMs <= line.startTimeMs) {
+      return const SizedBox.shrink();
+    }
+    final startMs = line.startTimeMs;
+    final durationMs = line.endTimeMs - startMs;
     final relativePos = (positionMs - startMs).clamp(0, durationMs);
     final progress = relativePos / durationMs;
 

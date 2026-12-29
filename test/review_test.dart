@@ -196,6 +196,11 @@ void main() {
     expect(sound.starts, [0]);
     expect(sound.pos.hasListener, isFalse);
   });
+  testWidgets('B07 invalid duration renders safely', (t) async {
+    lines.end = 0;
+    await page(t);
+    expect(find.byType(Slider), findsNothing);
+  });
   test(
     'natural completion advances, manual loop repeats, disabling continuous stops',
     () async {
