@@ -158,6 +158,17 @@ void main() {
   tearDown(() {
     c.dispose();
   });
+  test('B04 seek near end stays paused', () async {
+    await load();
+    await n().playSentence(0);
+    await n().togglePlayPause();
+    expect(getState().status, PlayerPlaybackStatus.paused);
+    await n().seekTo(950);
+    await Future<void>.delayed(Duration.zero);
+    expect(lines.marked, isEmpty);
+    expect(getState().positionMs, 950);
+    expect(sound.starts, [0]);
+  });
   test('B05 manual selection wins over pending completion', () async {
     await load();
     lines.gate = Completer();

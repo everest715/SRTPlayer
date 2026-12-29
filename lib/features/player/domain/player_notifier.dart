@@ -245,7 +245,18 @@ class PlayerNotifier extends AsyncNotifier<PlayerState> {
         .setSpeed(s.audioFileId, speed);
   }
 
-  Future<void> seekTo(int ms) => _audio.seekTo(ms);
+  Future<void> seekTo(int ms) async {
+    final s = state.requireValue;
+    final line = s.currentSentence!;
+    if (line.endTimeMs <= line.startTimeMs) return;
+    final target = ms.clamp(line.startTimeMs, line.endTimeMs - 1);
+    state = AsyncData(s.copyWith(positionMs: target));
+    if (s.isPlaying) {
+      await _command(_generation, () => _audio.seekTo(target));
+    } else {
+      await saveProgress();
+    }
+  }
 
   Future<void> saveProgress() async {
     if (_disposed) return;
