@@ -61,7 +61,8 @@ class LessonSummary {
           entry.key as String: DailyTotals.parse(entry.value),
       },
       name = jsonDecode(data['lesson'])[0],
-      length = jsonDecode(data['lesson'])[1],
+      length =
+          (data['timeline'] as List?)?.length ?? jsonDecode(data['lesson'])[1],
       elapsed =
           (data['historyMs'] ?? 0) +
           (data['saved']?['progress']?['elapsed'] ?? 0),

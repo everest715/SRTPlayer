@@ -16,6 +16,8 @@ import 'plan.dart';
 import 'training.dart';
 import 'compare.dart';
 import 'report.dart';
+import 'timeline.dart';
+import 'calibration.dart';
 
 const modes = ['听示范', '跟随原音', '听后复述', '独立朗读'];
 const prompts = ['全文', '挖空', '首字母', '隐藏'];
@@ -51,6 +53,13 @@ class _StudioState extends State<Studio> {
   int first = 0;
   late int last = book.lines.length - 1;
   bool busy = false;
+  int get current =>
+      Timeline.corresponding(book.original, widget.current, book.lines);
+  void resetRange() {
+    first = 0;
+    last = book.lines.length - 1;
+  }
+
   void info(String s) {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
@@ -170,10 +179,20 @@ class _StudioState extends State<Studio> {
 
   Future<void> manage(String action) async {
     switch (action) {
+      case '字幕校准':
+        final saved = await Navigator.push<bool>(
+          context,
+          MaterialPageRoute(builder: (_) => Calibration(book, current)),
+        );
+        if (saved == true && mounted) {
+          resetRange();
+          info('已保存跟读字幕');
+        }
       case '新建学生':
         final n = await name(action);
         if (n != null) {
           await book.switchStudent(n);
+          resetRange();
           plan = book.selected.copy();
         }
       case '保存方案':
@@ -221,6 +240,7 @@ class _StudioState extends State<Studio> {
           );
           if (ok != true) return;
           await book.restore(raw);
+          resetRange();
           plan = book.selected.copy();
         } else {
           final data = jsonDecode(raw) as Map;
@@ -236,8 +256,10 @@ class _StudioState extends State<Studio> {
           )) {
             throw const FormatException('意群需在某一句的时间范围内');
           }
-          if (data.containsKey('words')) book.words = words;
-          if (data.containsKey('phrases')) book.phrases = phrases;
+          book.replaceCues(
+            newWords: data.containsKey('words') ? words : null,
+            newPhrases: data.containsKey('phrases') ? phrases : null,
+          );
           await book.write();
         }
         info('导入完成');
@@ -362,6 +384,7 @@ class _StudioState extends State<Studio> {
                 '设为学生默认',
                 if (book.file.folderId != null) '设为文件夹默认',
                 '新建学生',
+                '字幕校准',
                 '导入时间轴',
                 '导出本课记录',
                 '恢复本课记录',
@@ -404,6 +427,7 @@ class _StudioState extends State<Studio> {
                   (v) => v,
                   (v) => guard(() async {
                     await book.switchStudent(v);
+                    resetRange();
                     plan = book.selected.copy();
                   }),
                 ),
@@ -488,8 +512,7 @@ class _StudioState extends State<Studio> {
                 Wrap(
                   children: [
                     TextButton(
-                      onPressed: () =>
-                          setState(() => first = last = widget.current),
+                      onPressed: () => setState(() => first = last = current),
                       child: const Text('仅当前句'),
                     ),
                     TextButton(

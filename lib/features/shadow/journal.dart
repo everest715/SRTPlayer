@@ -4,12 +4,35 @@ import '../../models/audio_file.dart';
 import '../../models/sentence.dart';
 import 'plan.dart';
 import 'training.dart';
+import 'timeline.dart';
 
 class Lesson {
   final AudioFile file;
-  final List<Sentence> lines;
+  final List<Sentence> original;
+  late List<Sentence> lines;
+  Map<String, Record> archived = {};
+  List<Cue>? _importedWords, _importedPhrases;
+  Timeline get originalTimeline => Timeline(
+    original,
+    _importedWords ?? words,
+    _importedPhrases ?? phrases,
+    file.durationMs,
+  );
+
+  void replaceCues({List<Cue>? newWords, List<Cue>? newPhrases}) {
+    if (newWords != null) {
+      words = newWords;
+      _importedWords = null;
+    }
+    if (newPhrases != null) {
+      phrases = newPhrases;
+      _importedPhrases = null;
+    }
+  }
+
+  Timeline get timeline => Timeline(lines, words, phrases, file.durationMs);
   final SharedPreferences prefs;
-  Lesson(this.file, this.lines, this.prefs) {
+  Lesson(this.file, this.original, this.prefs) {
     load();
   }
   String get student => prefs.getString('shadow.student') ?? '默认学生';
@@ -20,11 +43,11 @@ class Lesson {
   String get folderKey => '${prefix}folder.${file.folderId}';
   String get signature => jsonEncode([
     file.fileName,
-    lines.length,
-    lines.first.startTimeMs,
-    lines.last.endTimeMs,
-    lines.first.text,
-    lines.last.text,
+    original.length,
+    original.first.startTimeMs,
+    original.last.endTimeMs,
+    original.first.text,
+    original.last.text,
   ]);
   Map<int, Record> records = {};
   List<Cue> words = [], phrases = [];
@@ -41,6 +64,10 @@ class Lesson {
       custom[entry.key] = Plan.parse(entry.value);
     }
     final raw = jsonDecode(prefs.getString(key) ?? '{}') as Map;
+    lines = original;
+    _importedWords = null;
+    _importedPhrases = null;
+    archived = {};
     records = {};
     words = [];
     phrases = [];
@@ -81,6 +108,11 @@ class Lesson {
     if (m['lesson'] != signature || m['version'] != 1) {
       throw const FormatException('请选择本课同版本的备份');
     }
+    final lines = m['timeline'] == null
+        ? original
+        : Timeline.decode(m['timeline'], original, file.durationMs);
+    final archive = <String, Record>{};
+    (m['archived'] as Map?)?.forEach((k, v) => archive[k] = Record.parse(v));
     final next = <int, Record>{};
     (m['records'] as Map).forEach((k, v) {
       final i = int.parse(k);
@@ -89,10 +121,16 @@ class Lesson {
     });
     final selectedPlan = Plan.parse(m['selected']);
     final w = Cue.parse(m['words']), ph = Cue.parse(m['phrases']);
+    final baseWords = m['importedWords'] == null
+        ? null
+        : Cue.parse(m['importedWords']);
+    final basePhrases = m['importedPhrases'] == null
+        ? null
+        : Cue.parse(m['importedPhrases']);
     final checkpoint = m['saved'] as Map?;
     if (checkpoint != null) {
       final p = Progress.parse(checkpoint['progress']);
-      final steps = buildClips(checkpoint);
+      final steps = buildClips(checkpoint, source: lines);
       if (p.cursor < 0 ||
           p.cursor >= steps.length ||
           p.partialFrom.entries.any(
@@ -149,8 +187,12 @@ class Lesson {
       }
       days[k] = DailyTotals.parse(v);
     });
+    this.lines = lines;
+    archived = archive;
     daily = days;
     historyMs = history;
+    _importedWords = baseWords;
+    _importedPhrases = basePhrases;
     words = w;
     phrases = ph;
     selected = selectedPlan;
@@ -160,6 +202,10 @@ class Lesson {
 
   String export() => jsonEncode({
     'version': 1,
+    if (!identical(original, lines)) 'timeline': Timeline.encode(lines),
+    if (_importedWords != null) 'importedWords': _importedWords,
+    if (_importedPhrases != null) 'importedPhrases': _importedPhrases,
+    'archived': archived,
     'historyMs': historyMs,
     'daily': daily,
     'lesson': signature,
@@ -169,6 +215,112 @@ class Lesson {
     'phrases': phrases,
     'saved': saved,
   });
+  // Match by text boundaries, not sentence number: splitting one line must
+  // never transfer its completion count to the following sentence.
+  Future<void> calibrate(Timeline edited) async {
+    final before = export();
+    final data = jsonDecode(before) as Map;
+    final oldSpans = Timeline.spans(lines),
+        newSpans = Timeline.spans(edited.lines);
+    final pool = Map<String, Record>.of(archived);
+    for (final entry in records.entries) {
+      pool[oldSpans[entry.key].toString()] = entry.value;
+    }
+    final next = <String, Record>{};
+    for (final (i, span) in newSpans.indexed) {
+      final existing = pool.remove(span.toString());
+      if (existing != null) next['$i'] = existing;
+    }
+    data['archived'] = pool;
+    data['records'] = next;
+    data['timeline'] = identical(edited.lines, original)
+        ? null
+        : Timeline.encode(edited.lines);
+    // Keep the imported cue positions so restoring after a clipped shift is lossless.
+    final base = originalTimeline;
+    data['importedWords'] = jsonEncode(base.words) == jsonEncode(edited.words)
+        ? null
+        : base.words;
+    data['importedPhrases'] =
+        jsonEncode(base.phrases) == jsonEncode(edited.phrases)
+        ? null
+        : base.phrases;
+    data['words'] = edited.words;
+    data['phrases'] = edited.phrases;
+    final setup = data['saved'] as Map?;
+    if (setup != null) {
+      final p = Progress.parse(setup['progress']);
+      var compatible =
+          oldSpans.length == newSpans.length &&
+          oldSpans.indexed.every((e) => e.$2 == newSpans[e.$1]);
+      if (compatible) {
+        final prior = buildClips(setup);
+        if (Plan.parse(setup['plan']).unit == UnitKind.phrase) {
+          setup['phrases'] = edited.phrases.map((c) => c.toJson()).toList();
+        }
+        final revised = buildClips(setup, source: edited.lines);
+        compatible =
+            prior.length == revised.length &&
+            prior.indexed.every(
+              (e) =>
+                  e.$2.first == revised[e.$1].first &&
+                  e.$2.phrase == revised[e.$1].phrase,
+            );
+        if (compatible && p.phase != Phase.done) {
+          final c = prior[p.cursor], updated = revised[p.cursor];
+          bool lineChanged(int? index) =>
+              index != null &&
+              (lines[index].startTimeMs != edited.lines[index].startTimeMs ||
+                  lines[index].endTimeMs != edited.lines[index].endTimeMs);
+          // A neighbouring edit may only change the scheduled padding.
+          // Keep its resume point separate from the exact, unpadded loop.
+          void restart(RoundPosition position, int length) {
+            if (position.phase == Phase.tail) {
+              position.offset = length;
+              return;
+            }
+            position.phase = Phase.ready;
+            position.remaining = 0;
+            position.offset = 0;
+            position.lowestRate = null;
+            position.resetHints();
+          }
+
+          final scheduled = p.suspended ?? p;
+          if (c.start != updated.start ||
+              c.end != updated.end ||
+              lineChanged(scheduled.startLine)) {
+            final start = scheduled.startLine;
+            restart(
+              scheduled,
+              start == null || start == updated.first
+                  ? updated.length
+                  : updated.end - edited.lines[start].startTimeMs,
+            );
+          }
+          if (lineChanged(p.loopLine)) {
+            final loop = edited.lines[p.loopLine!];
+            restart(p, loop.endTimeMs - loop.startTimeMs);
+          }
+          setup['progress'] = p.toJson();
+        }
+        if (p.phase == Phase.done) compatible = false;
+      }
+      if (!compatible) {
+        data['historyMs'] = historyMs + p.elapsed;
+        data['saved'] = null;
+      }
+    }
+    final updated = jsonEncode(data);
+    _apply(jsonDecode(updated));
+    try {
+      await write();
+    } catch (_) {
+      _apply(jsonDecode(before));
+      rethrow;
+    }
+  }
+
   Future<void> restore(String raw) async {
     _apply(jsonDecode(raw));
     await write();
@@ -178,8 +330,8 @@ class Lesson {
     if (!await prefs.setString(key, export())) throw StateError('无法保存跟读记录');
   }
 
-  List<Clip> buildClips(Map setup) => schedule(
-    lines,
+  List<Clip> buildClips(Map setup, {List<Sentence>? source}) => schedule(
+    source ?? lines,
     Plan.parse(setup['plan']),
     first: setup['first'],
     last: setup['last'],
