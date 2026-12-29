@@ -324,20 +324,36 @@ class _StudioState extends State<Studio> {
               r.practice,
               Practice.values,
               (v) => modes[v.index],
-              (v) => plan.rounds[i] = Round(v, r.speed, r.prompt),
+              (v) => plan.rounds[i] = r.copy(mode: v),
             ),
             choose(
               r.speed,
               speeds,
               (v) => '$v×',
-              (v) => plan.rounds[i] = Round(r.practice, v, r.prompt),
+              (v) => plan.rounds[i] = r.copy(rate: v),
             ),
             choose(
               r.prompt,
               Prompt.values,
               (v) => prompts[v.index],
-              (v) => plan.rounds[i] = Round(r.practice, r.speed, v),
+              (v) => plan.rounds[i] = r.copy(hint: v),
             ),
+            if (r.practice != Practice.silent)
+              choose(
+                r.volume,
+                ({...List.generate(11, (i) => i * 10), r.volume}.toList()
+                  ..sort()),
+                (v) => '原音 $v%',
+                (v) => plan.rounds[i] = r.copy(gain: v),
+              ),
+            if (r.prompt != Prompt.hidden)
+              choose(
+                r.delay,
+                ({-1000, -500, -300, 0, 300, 500, 1000, r.delay}.toList()
+                  ..sort()),
+                (v) => v == 0 ? '字幕同步' : '${v < 0 ? "提前" : "延迟"} ${v.abs()} ms',
+                (v) => plan.rounds[i] = r.copy(timing: v),
+              ),
             IconButton(
               tooltip: '移除此轮',
               onPressed: plan.rounds.length == 1
@@ -758,7 +774,7 @@ class _PracticeViewState extends State<PracticeView>
         style: style,
       );
     }
-    final line = t.lines[t.sentence];
+    final line = t.lines[t.captionLine];
     final left = max(line.startTimeMs, t.clip.start),
         right = min(line.endTimeMs, t.clip.end);
     var cues = inRange(widget.words, left, right);
@@ -772,7 +788,7 @@ class _PracticeViewState extends State<PracticeView>
     for (final w in cues) {
       final start = text.indexOf(w.text, cursor);
       if (start < 0) continue;
-      final active = w.start <= t.position && t.position < w.end;
+      final active = w.start <= t.captionPosition && t.captionPosition < w.end;
       final colors = Theme.of(context).colorScheme;
       spans.add(TextSpan(text: text.substring(cursor, start)));
       spans.add(
@@ -783,7 +799,7 @@ class _PracticeViewState extends State<PracticeView>
                   backgroundColor: colors.primary,
                   color: colors.onPrimary,
                 )
-              : w.end <= t.position
+              : w.end <= t.captionPosition
               ? TextStyle(color: colors.outline)
               : null,
         ),
@@ -921,7 +937,7 @@ class _PracticeViewState extends State<PracticeView>
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, box) => SingleChildScrollView(
-                    key: ValueKey((i, c.phrase)),
+                    key: ValueKey((t.captionLine, c.phrase)),
                     child: ConstrainedBox(
                       constraints: BoxConstraints(minHeight: box.maxHeight),
                       child: Padding(
@@ -936,7 +952,8 @@ class _PracticeViewState extends State<PracticeView>
                               '${p.repeat && !t.looping ? '加练 · ' : ''}$counter   ·   ${t.speed}×${t.plan.cycles > 1 ? '   ·   第 ${c.cycle + 1} 轮' : ''}',
                               style: theme.textTheme.titleMedium,
                             ),
-                            if (prompt == Prompt.full &&
+                            if (c.rule.delay == 0 &&
+                                prompt == Prompt.full &&
                                 (p.promptOverride ?? c.rule.prompt) ==
                                     Prompt.full &&
                                 i > 0)
@@ -953,16 +970,20 @@ class _PracticeViewState extends State<PracticeView>
                                 ),
                               ),
                             const SizedBox(height: 20),
-                            caption(
-                              c.phrase ?? t.lines[i].text,
-                              prompt,
-                              theme.textTheme.headlineMedium!.copyWith(
-                                fontWeight: FontWeight.w600,
-                                height: 1.4,
+                            if (t.waitingForCaption)
+                              const Text('···')
+                            else
+                              caption(
+                                c.phrase ?? t.lines[t.captionLine].text,
+                                prompt,
+                                theme.textTheme.headlineMedium!.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.4,
+                                ),
                               ),
-                            ),
                             const SizedBox(height: 20),
-                            if (prompt == Prompt.full &&
+                            if (c.rule.delay == 0 &&
+                                prompt == Prompt.full &&
                                 (p.promptOverride ?? c.rule.prompt) ==
                                     Prompt.full &&
                                 i + 1 < t.lines.length)

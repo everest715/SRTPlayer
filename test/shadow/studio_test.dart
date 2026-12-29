@@ -39,8 +39,17 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Studio(book, 0)));
     await tester.tap(find.text('脱稿挑战'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('第 2 遍'),
+      140,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('第 2 遍'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('再加一遍'), 180);
+    await tester.scrollUntilVisible(
+      find.text('再加一遍'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('再加一遍'));
     await tester.pumpAndSettle();

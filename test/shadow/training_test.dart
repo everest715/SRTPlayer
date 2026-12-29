@@ -6,6 +6,12 @@ import 'package:srt_player/core/audio/audio_player_service.dart';
 import 'package:srt_player/models/sentence.dart';
 
 class Engine extends Fake implements AudioPlayerService {
+  final volumes = <double>[];
+  @override
+  Future<void> setVolume(double volume) async {
+    volumes.add(volume);
+  }
+
   final played = <int>[], rates = <double>[];
   final interrupted = StreamController<void>.broadcast();
   @override
@@ -498,6 +504,50 @@ void main() {
       await tick();
       expect(task.p.normal, {0});
       expect(task.record(1).fastest, .7);
+      await task.close();
+      task.dispose();
+    },
+  );
+  test(
+    'graduated prompt timing and volume are independently applied',
+    () async {
+      final preset = Plan.presets().last.copy();
+      expect(preset.rounds.map((r) => r.volume), [
+        100,
+        100,
+        100,
+        80,
+        60,
+        40,
+        0,
+        100,
+      ]);
+      final plan = Plan(
+        '延迟',
+        [preset.rounds[4], preset.rounds[7]],
+        ready: 0,
+        tail: 0,
+      );
+      final task = Training(
+        e,
+        lines,
+        plan,
+        schedule(lines, plan),
+        {},
+        Progress(),
+        () {},
+      );
+      task.resume();
+      await tick();
+      expect(e.volumes.last, .6);
+      expect(task.waitingForCaption, true);
+      e.pos.add(const Duration(milliseconds: 700));
+      await tick();
+      expect(task.captionPosition, 200);
+      expect(task.waitingForCaption, false);
+      e.end.add(null);
+      await tick();
+      expect(e.volumes.last, 1);
       await task.close();
       task.dispose();
     },

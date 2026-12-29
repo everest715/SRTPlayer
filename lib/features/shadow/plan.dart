@@ -30,8 +30,30 @@ class Round {
   final Practice practice;
   final double speed;
   final Prompt prompt;
-  const Round(this.practice, this.speed, [this.prompt = Prompt.full]);
+  final int volume, delay;
+  const Round(
+    this.practice,
+    this.speed, [
+    this.prompt = Prompt.full,
+    this.volume = 100,
+    this.delay = 0,
+  ]);
+  Round copy({
+    Practice? mode,
+    double? rate,
+    Prompt? hint,
+    int? gain,
+    int? timing,
+  }) => Round(
+    mode ?? practice,
+    rate ?? speed,
+    hint ?? prompt,
+    gain ?? volume,
+    timing ?? delay,
+  );
   Map<String, dynamic> toJson() => {
+    'volume': volume,
+    'delay': delay,
     'mode': practice.name,
     'speed': speed,
     'prompt': prompt.name,
@@ -39,10 +61,20 @@ class Round {
   factory Round.parse(Map m) {
     final speed = (m['speed'] as num).toDouble();
     if (!speeds.contains(speed)) throw const FormatException('无效速度');
+    final volume = m['volume'] ?? 100, delay = m['delay'] ?? 0;
+    if (volume is! int ||
+        volume < 0 ||
+        volume > 100 ||
+        delay is! int ||
+        delay.abs() > 2000) {
+      throw const FormatException('音量或字幕偏移无效');
+    }
     return Round(
       Practice.values.byName(m['mode']),
       speed,
       Prompt.values.byName(m['prompt']),
+      volume,
+      delay,
     );
   }
 }
@@ -121,6 +153,16 @@ class Plan {
         finale: true,
         review: Review.group,
       ),
+      Plan('渐进脱稿', [
+        const Round(demo, .8),
+        const Round(follow, .8),
+        const Round(follow, .9),
+        const Round(follow, 1, Prompt.initials, 80),
+        const Round(follow, 1, Prompt.full, 60, 500),
+        const Round(follow, 1, Prompt.hidden, 40),
+        const Round(Practice.silent, 1, Prompt.hidden, 0),
+        const Round(demo, 1),
+      ]),
     ];
   }
 

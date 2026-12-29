@@ -59,6 +59,7 @@ class AudioPlayerService {
   Future<void> pause() => _player.pause();
   Future<void> seekTo(int ms) =>
       _player.seek(Duration(milliseconds: ms) - _offset);
+  Future<void> setVolume(double volume) => _player.setVolume(volume);
   Future<void> setSpeed(double speed) => _player.setSpeed(speed);
   Future<void> dispose() async {
     for (final sub in _subscriptions) {

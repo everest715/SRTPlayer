@@ -282,6 +282,30 @@ class Training extends ChangeNotifier {
   bool _reveal = false;
   Prompt get prompt =>
       _reveal ? Prompt.full : p.promptOverride ?? clip.rule.prompt;
+  int get captionPosition {
+    final delay = clip.rule.delay;
+    if (p.phase == Phase.ready || p.phase == Phase.gap) {
+      return max(clip.start, lines[clip.first].startTimeMs) -
+          ((p.remaining + delay) * speed).round();
+    }
+    if (p.phase == Phase.tail) return clip.end;
+    return position - (delay * speed).round();
+  }
+
+  int get captionLine {
+    if (_reveal || clip.rule.delay == 0) return sentence;
+    final ms = captionPosition;
+    for (int i = clip.last; i > clip.first; i--) {
+      if (lines[i].startTimeMs <= ms) return i;
+    }
+    return clip.first;
+  }
+
+  bool get waitingForCaption =>
+      !_reveal &&
+      clip.rule.delay != 0 &&
+      (p.phase == Phase.gap ||
+          captionPosition < max(lines[clip.first].startTimeMs, clip.start));
 
   void changePrompt(Prompt? value) {
     p.promptOverride = value;
@@ -333,7 +357,7 @@ class Training extends ChangeNotifier {
   void _update({bool checkpoint = true}) {
     if (_closed) return;
     if (prompt != Prompt.hidden && p.phase != Phase.tail && !done) {
-      p.hints.add(sentence);
+      p.hints.add(captionLine);
     }
     if (checkpoint || elapsed - _lastSave >= 5000) {
       p.elapsed = elapsed;
@@ -391,10 +415,11 @@ class Training extends ChangeNotifier {
     if (p.phase == Phase.audio) {
       _play();
     } else {
-      _wait(p.phase, p.remaining > 0 ? p.remaining : plan.ready);
+      _wait(p.phase, p.remaining > 0 ? p.remaining : preparation);
     }
   }
 
+  int get preparation => max(plan.ready, -clip.rule.delay);
   void _wait(Phase phase, int ms) {
     _cancel();
     p.phase = phase;
@@ -450,7 +475,7 @@ class Training extends ChangeNotifier {
       case Phase.tail:
         _advance();
       case Phase.gap:
-        _wait(Phase.ready, plan.ready);
+        _wait(Phase.ready, preparation);
       default:
         break;
     }
@@ -478,6 +503,8 @@ class Training extends ChangeNotifier {
     final c = clip;
     final from = c.start + p.offset.clamp(0, c.length - 1);
     _command((id) async {
+      await audio.setVolume(c.rule.volume / 100);
+      if (id != _epoch) return;
       await audio.setSpeed(speed);
       if (id != _epoch) return;
       await audio.playSegment(c.start, c.end, fromMs: from);
@@ -635,7 +662,7 @@ class Training extends ChangeNotifier {
     running = true;
     error = null;
     _clock.start();
-    _wait(phase, delay);
+    _wait(phase, phase == Phase.ready ? max(delay, -clip.rule.delay) : delay);
   }
 
   void _end() {
