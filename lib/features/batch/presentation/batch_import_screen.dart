@@ -4,7 +4,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as p;
-import 'package:permission_handler/permission_handler.dart';
+import 'dart:io';
+import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 import '../../../providers/app_providers.dart';
 import '../../../models/folder.dart';
 import '../data/batch_import_service.dart';
@@ -28,35 +30,30 @@ class _BatchImportScreenState extends ConsumerState<BatchImportScreen> {
     _selectedFolderId = widget.targetFolderId;
   }
 
-  Future<bool> _requestStoragePermission() async {
-    if (await Permission.audio.status.isGranted) return true;
-    final result = await Permission.audio.request();
-    if (result.isGranted) return true;
-
-    if (await Permission.storage.status.isGranted) return true;
-    final fallback = await Permission.storage.request();
-    return fallback.isGranted;
-  }
-
   Future<void> _importFolder() async {
-    final granted = await _requestStoragePermission();
-    if (!granted) {
-      Fluttertoast.showToast(msg: '需要存储权限才能扫描文件夹');
-      return;
-    }
-
     setState(() => _importing = true);
+    Directory? staging;
     try {
-      final folderPath = await FilePicker.platform.getDirectoryPath();
-      if (folderPath == null) {
-        setState(() => _importing = false);
-        return;
+      String? folderPath;
+      String? displayName;
+      if (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS) {
+        final selected = await const MethodChannel(
+          'srt_player/folders',
+        ).invokeMapMethod<String, String>('pick');
+        if (selected == null) return;
+        folderPath = selected['path']!;
+        displayName = selected['name'];
+        staging = Directory(folderPath);
+      } else {
+        folderPath = await FilePicker.platform.getDirectoryPath();
       }
+      if (folderPath == null || !mounted) return;
 
       // 如果未指定目标文件夹，自动以目录名创建 folder（同名则使用现有）
       int? importFolderId = _selectedFolderId;
       if (importFolderId == null) {
-        final folderName = p.basename(folderPath);
+        final folderName = displayName ?? p.basename(folderPath);
         final folderRepo = ref.read(folderRepositoryProvider);
         final existing = await folderRepo.getByName(folderName);
         if (existing != null) {
@@ -69,11 +66,14 @@ class _BatchImportScreenState extends ConsumerState<BatchImportScreen> {
         }
       }
 
-      final service = BatchImportService(
-        ref.read(audioFileRepositoryProvider),
+      if (!mounted) return;
+      final service = BatchImportService(ref.read(audioFileRepositoryProvider));
+      final importResult = await service.importFolder(
+        folderPath,
+        folderId: importFolderId,
       );
-      final importResult = await service.importFolder(folderPath, folderId: importFolderId);
 
+      if (!mounted) return;
       ref.invalidate(audioFileListProvider);
       ref.invalidate(folderListProvider);
       if (importFolderId != null) {
@@ -81,9 +81,12 @@ class _BatchImportScreenState extends ConsumerState<BatchImportScreen> {
       }
 
       if (mounted) {
-        final skipMsg = importResult.skippedCount > 0 ? '，${importResult.skippedCount} 已存在跳过' : '';
+        final skipMsg = importResult.skippedCount > 0
+            ? '，${importResult.skippedCount} 已存在跳过'
+            : '';
         Fluttertoast.showToast(
-          msg: '导入完成：${importResult.successCount} 成功，${importResult.failCount} 失败$skipMsg',
+          msg:
+              '导入完成：${importResult.successCount} 成功，${importResult.failCount} 失败$skipMsg',
           toastLength: Toast.LENGTH_LONG,
         );
         if (importResult.errors.isNotEmpty) {
@@ -95,6 +98,9 @@ class _BatchImportScreenState extends ConsumerState<BatchImportScreen> {
     } catch (e) {
       Fluttertoast.showToast(msg: '批量导入失败：$e');
     } finally {
+      if (staging != null && await staging.exists()) {
+        await staging.delete(recursive: true);
+      }
       if (mounted) setState(() => _importing = false);
     }
   }
@@ -109,7 +115,8 @@ class _BatchImportScreenState extends ConsumerState<BatchImportScreen> {
           child: ListView.builder(
             shrinkWrap: true,
             itemCount: errors.length,
-            itemBuilder: (_, i) => Text(errors[i], style: const TextStyle(fontSize: 12)),
+            itemBuilder: (_, i) =>
+                Text(errors[i], style: const TextStyle(fontSize: 12)),
           ),
         ),
         actions: [
@@ -143,7 +150,14 @@ class _BatchImportScreenState extends ConsumerState<BatchImportScreen> {
               FilledButton.icon(
                 onPressed: _importing ? null : _importFolder,
                 icon: _importing
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
                     : const Icon(Icons.upload_file),
                 label: Text(_importing ? '导入中...' : '选择文件夹'),
               ),

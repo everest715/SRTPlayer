@@ -1,6 +1,55 @@
 import Flutter
 import UIKit
 
-class SceneDelegate: FlutterSceneDelegate {
+class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
+  private var pending: FlutterResult?
 
+  override func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+                      options connectionOptions: UIScene.ConnectionOptions) {
+    super.scene(scene, willConnectTo: session, options: connectionOptions)
+    guard let root = window?.rootViewController as? FlutterViewController else { return }
+    let channel = FlutterMethodChannel(name: "srt_player/folders", binaryMessenger: root.binaryMessenger)
+    channel.setMethodCallHandler { [weak self, weak root] call, reply in
+      guard call.method == "pick" else { reply(FlutterMethodNotImplemented); return }
+      guard let self = self, let root = root, self.pending == nil else {
+        reply(FlutterError(code: "busy", message: "正在选择目录", details: nil))
+        return
+      }
+      self.pending = reply
+      let picker = UIDocumentPickerViewController(documentTypes: ["public.folder"], in: .open)
+      picker.delegate = self
+      root.present(picker, animated: true)
+    }
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    pending?(nil)
+    pending = nil
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    guard let reply = pending else { return }
+    pending = nil
+    guard let folder = urls.first else { reply(nil); return }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let access = folder.startAccessingSecurityScopedResource()
+      defer { if access { folder.stopAccessingSecurityScopedResource() } }
+      let fm = FileManager.default
+      let stage = fm.temporaryDirectory.appendingPathComponent("srt-" + UUID().uuidString)
+      do {
+        try fm.createDirectory(at: stage, withIntermediateDirectories: false)
+        let files = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey])
+        for file in files where ["mp3", "srt"].contains(file.pathExtension.lowercased()) {
+          guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
+          try fm.copyItem(at: file, to: stage.appendingPathComponent(file.lastPathComponent))
+        }
+        DispatchQueue.main.async { reply(["name": folder.lastPathComponent, "path": stage.path]) }
+      } catch {
+        try? fm.removeItem(at: stage)
+        DispatchQueue.main.async {
+          reply(FlutterError(code: "folder", message: error.localizedDescription, details: nil))
+        }
+      }
+    }
+  }
 }

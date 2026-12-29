@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:srt_player/features/files/data/file_import_service.dart';
+import 'package:srt_player/features/batch/presentation/batch_import_screen.dart';
 import 'package:srt_player/core/router/app_router.dart';
 import 'package:srt_player/app.dart';
 import 'dart:async';
@@ -290,6 +291,43 @@ void main() {
     await t.pageBack();
     await t.pumpAndSettle();
     expect(find.text('选择文件夹'), findsNothing);
+  });
+  testWidgets('B14 directory picker without storage permissions', (t) async {
+    int calls = 0;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('srt_player/folders'),
+      (call) async {
+        expect(call.method, 'pick');
+        calls++;
+        return null;
+      },
+    );
+    final requests = <int>[];
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('flutter.baseflow.com/permissions/methods'),
+      (call) async {
+        if (call.method == 'checkPermissionStatus') return 0;
+        if (call.method == 'requestPermissions') {
+          final ids = List<int>.from(call.arguments as List);
+          requests.addAll(ids);
+          return {for (final id in ids) id: 0};
+        }
+        throw StateError(call.method);
+      },
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('PonnamKarthik/fluttertoast'),
+      (c) async => true,
+    );
+    await t.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: BatchImportScreen())),
+    );
+    await t.tap(find.text('选择文件夹'));
+    await t.pumpAndSettle();
+    expect(requests, isEmpty);
+    expect(calls, 1);
   });
   test('B15 pair by name across picker cache paths', () {
     final files = [
