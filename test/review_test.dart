@@ -161,6 +161,15 @@ void main() {
   tearDown(() {
     c.dispose();
   });
+  testWidgets('B02 restores sentence 81 and its position', (t) async {
+    await progress.upsert(1, 80, 160700);
+    await page(t);
+    expect(getState().currentSentenceIndex, 80);
+    expect(getState().positionMs, 160700);
+    expect(find.text('line80').hitTestable(), findsOneWidget);
+    await n().togglePlayPause();
+    expect(sound.starts, [160700]);
+  });
   test('B03 pause checkpoints current position', () async {
     await load();
     await n().playSentence(1);

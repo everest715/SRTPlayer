@@ -21,11 +21,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     with WidgetsBindingObserver {
   final ScrollController _scrollController = ScrollController();
   int _lastSentenceIndex = -1;
-  final Map<int, GlobalKey> _cardKeys = {};
-
-  GlobalKey _getCardKey(int index) {
-    return _cardKeys.putIfAbsent(index, () => GlobalKey());
-  }
+  double _extent = 132;
   late final PlayerNotifier _notifier;
   @override
   void dispose() {
@@ -61,20 +57,26 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   void _scrollToSentence(int index) {
-    final key = _cardKeys[index];
-    if (key == null) return;
-    final context = key.currentContext;
-    if (context == null) return;
-    Scrollable.ensureVisible(
-      context,
-      alignment: 0.3,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeOut,
+    if (!mounted || !_scrollController.hasClients) return;
+    final view = _scrollController.position;
+    final target = ((index + 0.5) * _extent - view.viewportDimension / 2).clamp(
+      0.0,
+      view.maxScrollExtent,
     );
+    if ((view.pixels - target).abs() > view.viewportDimension) {
+      _scrollController.jumpTo(target);
+    } else {
+      _scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    _extent = 44 + MediaQuery.textScalerOf(context).scale(96);
     final playerAsync = ref.watch(playerProvider);
     final notifier = ref.read(playerProvider.notifier);
 
@@ -89,12 +91,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               Expanded(
                 child: ListView.builder(
                   controller: _scrollController,
+                  itemExtent: _extent,
                   itemCount: player.sentences.length,
                   itemBuilder: (context, index) {
                     final sentence = player.sentences[index];
                     final isCurrent = index == player.currentSentenceIndex;
                     return SentenceCard(
-                      key: _getCardKey(index),
+                      key: ValueKey(sentence.id),
                       sentence: sentence,
                       isCurrent: isCurrent,
                       isLooping: isCurrent && player.looping,

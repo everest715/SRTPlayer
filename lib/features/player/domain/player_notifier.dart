@@ -82,6 +82,8 @@ class PlayerNotifier extends AsyncNotifier<PlayerState> {
           .read(playProgressRepositoryProvider)
           .getByAudioFileId(audioFileId);
       final idx = (progress?.sentenceIdx ?? 0).clamp(0, lines.length - 1);
+      final line = lines[idx];
+      final pos = progress?.positionMs ?? 0;
       final prefs = await SharedPreferences.getInstance();
       if (id != _generation) return;
       await _audio.setUrl(file.audioUri);
@@ -94,6 +96,9 @@ class PlayerNotifier extends AsyncNotifier<PlayerState> {
           sentences: lines,
           currentSentenceIndex: idx,
           speed: speed,
+          positionMs: pos >= line.startTimeMs && pos < line.endTimeMs
+              ? pos
+              : line.startTimeMs,
           continuousPlay: prefs.getBool('continuous_play') ?? true,
         ),
       );
