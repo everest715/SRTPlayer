@@ -257,6 +257,12 @@ void main() {
     await page(t);
     expect(find.byType(Slider), findsNothing);
   });
+  testWidgets('B12 narrow controls fit', (t) async {
+    await t.binding.setSurfaceSize(const Size(320, 600));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await page(t);
+    expect(t.takeException(), isNull);
+  });
   test(
     'natural completion advances, manual loop repeats, disabling continuous stops',
     () async {

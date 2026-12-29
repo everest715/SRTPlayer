@@ -29,7 +29,8 @@ class ControlBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isPlaying = status == PlayerPlaybackStatus.playing ||
+    final isPlaying =
+        status == PlayerPlaybackStatus.playing ||
         status == PlayerPlaybackStatus.looping;
 
     return Container(
@@ -38,51 +39,54 @@ class ControlBar extends StatelessWidget {
         color: Theme.of(context).colorScheme.surface,
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.1),
+            color: Colors.black.withValues(alpha: 0.1),
             blurRadius: 4,
             offset: const Offset(0, -2),
           ),
         ],
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          IconButton(
-            icon: const Icon(Icons.skip_previous),
-            onPressed: onPrev,
-            tooltip: '上一句',
-          ),
-          IconButton(
-            icon: Icon(isPlaying ? Icons.pause : Icons.play_arrow),
-            iconSize: 36,
-            onPressed: onPlayPause,
-          ),
-          IconButton(
-            icon: const Icon(Icons.skip_next),
-            onPressed: onNext,
-            tooltip: '下一句',
-          ),
-          IconButton(
-            icon: Icon(
-              Icons.repeat,
-              color: looping ? Theme.of(context).colorScheme.primary : null,
+      child: SafeArea(
+        top: false,
+        child: Wrap(
+          alignment: WrapAlignment.spaceEvenly,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            IconButton(
+              icon: const Icon(Icons.skip_previous),
+              onPressed: onPrev,
+              tooltip: '上一句',
             ),
-            onPressed: onToggleLoop,
-            tooltip: '复读',
-          ),
-          TextButton(
-            onPressed: onSpeedTap,
-            child: Text('${speed}x'),
-          ),
-          IconButton(
-            icon: Icon(
-              continuousPlay ? Icons.all_inclusive : Icons.filter_1,
-              color: continuousPlay ? Theme.of(context).colorScheme.primary : null,
+            IconButton(
+              icon: Icon(isPlaying ? Icons.pause : Icons.play_arrow),
+              iconSize: 36,
+              onPressed: onPlayPause,
             ),
-            onPressed: onToggleContinuousPlay,
-            tooltip: continuousPlay ? '连续播放：开' : '连续播放：关',
-          ),
-        ],
+            IconButton(
+              icon: const Icon(Icons.skip_next),
+              onPressed: onNext,
+              tooltip: '下一句',
+            ),
+            IconButton(
+              icon: Icon(
+                Icons.repeat,
+                color: looping ? Theme.of(context).colorScheme.primary : null,
+              ),
+              onPressed: onToggleLoop,
+              tooltip: '复读',
+            ),
+            TextButton(onPressed: onSpeedTap, child: Text('${speed}x')),
+            IconButton(
+              icon: Icon(
+                continuousPlay ? Icons.all_inclusive : Icons.filter_1,
+                color: continuousPlay
+                    ? Theme.of(context).colorScheme.primary
+                    : null,
+              ),
+              onPressed: onToggleContinuousPlay,
+              tooltip: continuousPlay ? '连续播放：开' : '连续播放：关',
+            ),
+          ],
+        ),
       ),
     );
   }
