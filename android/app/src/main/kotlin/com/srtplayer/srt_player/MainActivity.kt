@@ -1,6 +1,7 @@
 package com.srtplayer.srt_player
 
 import android.app.Activity
+import android.media.MediaRecorder
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.content.Intent
@@ -41,6 +42,41 @@ class MainActivity : FlutterActivity() {
             .build())
     }
 
+    private var recorder: MediaRecorder? = null
+
+    @Suppress("DEPRECATION")
+    private fun record(): String {
+        check(recorder == null)
+        val file = File.createTempFile("shadow-", ".m4a", cacheDir)
+        val mic = MediaRecorder()
+        try {
+            mic.setAudioSource(MediaRecorder.AudioSource.MIC)
+            mic.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            mic.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            mic.setAudioSamplingRate(44100)
+            mic.setOutputFile(file.path)
+            mic.prepare()
+            mic.start()
+            recorder = mic
+            return file.path
+        } catch (error: Exception) {
+            mic.release()
+            file.delete()
+            throw error
+        }
+    }
+
+    private fun stopMic() {
+        val mic = recorder ?: return
+        recorder = null
+        try { mic.stop() } finally { mic.release() }
+    }
+
+    override fun onPause() {
+        runCatching { stopMic() }
+        super.onPause()
+    }
+
     override fun onDestroy() {
         session?.release()
         session = null
@@ -53,6 +89,19 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val training = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "srt_player/training")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "srt_player/voice")
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "start" -> result.success(record())
+                        "stop" -> { stopMic(); result.success(null) }
+                        "level" -> result.success((recorder?.maxAmplitude ?: 0) / 32768.0)
+                        else -> result.notImplemented()
+                    }
+                } catch (e: Exception) {
+                    result.error("microphone", e.message, null)
+                }
+            }
         training.setMethodCallHandler { call, result ->
                 if (call.method == "media") {
                     setTransport(training, call.arguments as? Boolean)

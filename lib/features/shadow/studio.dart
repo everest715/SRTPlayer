@@ -14,6 +14,7 @@ import '../../models/sentence.dart';
 import 'journal.dart';
 import 'plan.dart';
 import 'training.dart';
+import 'compare.dart';
 
 const modes = ['听示范', '跟随原音', '听后复述', '独立朗读'];
 const prompts = ['全文', '挖空', '首字母', '隐藏'];
@@ -107,7 +108,8 @@ class _StudioState extends State<Studio> {
     final audio = AudioPlayerService();
     Training? training;
     try {
-      await audio.setUrl(await AudioLibrary.resolve(book.file.audioUri));
+      final source = await AudioLibrary.resolve(book.file.audioUri);
+      await audio.setUrl(source);
       if (!mounted) return;
       final setup = resume
           ? book.saved!
@@ -137,7 +139,9 @@ class _StudioState extends State<Studio> {
       final task = training;
       final result = await Navigator.push<String>(
         context,
-        MaterialPageRoute(builder: (_) => PracticeView(task, book.words)),
+        MaterialPageRoute(
+          builder: (_) => PracticeView(task, book.words, source: source),
+        ),
       );
       await task.close();
       if (!mounted) return;
@@ -582,7 +586,8 @@ class _StudioState extends State<Studio> {
 class PracticeView extends StatefulWidget {
   final Training task;
   final List<Cue> words;
-  const PracticeView(this.task, this.words, {super.key});
+  final String? source;
+  const PracticeView(this.task, this.words, {super.key, this.source});
   @override
   State<PracticeView> createState() => _PracticeViewState();
 }
@@ -796,6 +801,27 @@ class _PracticeViewState extends State<PracticeView>
         appBar: AppBar(
           title: Text('第 ${i + 1} / ${t.lines.length} 句'),
           actions: [
+            if (widget.source != null && (Platform.isIOS || Platform.isAndroid))
+              IconButton(
+                tooltip: '录音对比',
+                icon: const Icon(Icons.mic_none),
+                onPressed: () async {
+                  t.pause();
+                  final line = t.lines[i];
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => Compare(
+                        widget.source!,
+                        c.phrase ?? line.text,
+                        c.first == c.last ? c.start : line.startTimeMs,
+                        c.first == c.last ? c.end : line.endTimeMs,
+                        c.rule.speed,
+                      ),
+                    ),
+                  );
+                },
+              ),
             IconButton(
               tooltip: '标记难句',
               onPressed: () => t.toggleHard(i),

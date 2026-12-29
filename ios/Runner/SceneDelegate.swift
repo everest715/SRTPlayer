@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import AVFoundation
 import MediaPlayer
 
 class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
@@ -31,12 +32,63 @@ class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
     ]
   }
 
+  private var recorder: AVAudioRecorder?
+
+  private func stopVoice() {
+    guard let mic = recorder else { return }
+    mic.stop()
+    recorder = nil
+    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+  }
+
+  override func sceneWillResignActive(_ scene: UIScene) {
+    stopVoice()
+    super.sceneWillResignActive(scene)
+  }
+
+  private func voice(_ method: String, _ reply: @escaping FlutterResult) {
+    let audio = AVAudioSession.sharedInstance()
+    switch method {
+    case "permission":
+      audio.requestRecordPermission { allowed in DispatchQueue.main.async { reply(allowed) } }
+    case "start":
+      let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("shadow-" + UUID().uuidString + ".m4a")
+      do {
+        try audio.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
+        try audio.setActive(true)
+        let mic = try AVAudioRecorder(url: url, settings: [
+          AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1
+        ])
+        mic.isMeteringEnabled = true
+        recorder = mic
+        guard mic.record() else { throw NSError(domain: "microphone", code: 1) }
+        reply(url.path)
+      } catch {
+        stopVoice()
+        try? audio.setCategory(.playback, mode: .spokenAudio)
+        try? FileManager.default.removeItem(at: url)
+        reply(FlutterError(code: "microphone", message: error.localizedDescription, details: nil))
+      }
+    case "level":
+      recorder?.updateMeters()
+      reply(pow(10.0, Double(recorder?.peakPower(forChannel: 0) ?? -160) / 20.0))
+    case "stop":
+      stopVoice()
+      reply(nil)
+    default:
+      reply(FlutterMethodNotImplemented)
+    }
+  }
+
   private var pending: FlutterResult?
 
   override func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
                       options connectionOptions: UIScene.ConnectionOptions) {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
     guard let root = window?.rootViewController as? FlutterViewController else { return }
+    let mic = FlutterMethodChannel(name: "srt_player/voice", binaryMessenger: root.binaryMessenger)
+    mic.setMethodCallHandler { [weak self] call, reply in self?.voice(call.method, reply) }
     let training = FlutterMethodChannel(name: "srt_player/training", binaryMessenger: root.binaryMessenger)
     trainingChannel = training
     training.setMethodCallHandler { [weak self, weak training] call, reply in
