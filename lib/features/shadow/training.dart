@@ -84,9 +84,15 @@ class RoundPosition {
   Phase phase = Phase.ready;
   bool repeat = false, legacyHint = false;
   final hints = <int>{};
+  final rates = <int, double>{};
+  void rememberRate(int line, double rate) {
+    rates[line] = min(rate, rates[line] ?? rate);
+  }
+
   bool get assisted => legacyHint || hints.isNotEmpty;
-  void resetHints() {
+  void resetEvidence() {
     hints.clear();
+    rates.clear();
     legacyHint = false;
   }
 
@@ -100,7 +106,11 @@ class RoundPosition {
     startLine = m['startLine'];
     overrideRate = (m['overrideRate'] as num?)?.toDouble();
     lowestRate = (m['lowestRate'] as num?)?.toDouble();
-    for (final rate in [overrideRate, lowestRate]) {
+    rates.clear();
+    (m['rates'] as Map?)?.forEach(
+      (k, v) => rates[int.parse(k)] = (v as num).toDouble(),
+    );
+    for (final rate in [overrideRate, lowestRate, ...rates.values]) {
       if (rate != null && !speeds.contains(rate)) {
         throw const FormatException('无效播放速度');
       }
@@ -119,6 +129,7 @@ class RoundPosition {
     'startLine': startLine,
     'overrideRate': overrideRate,
     'lowestRate': lowestRate,
+    'rates': rates.map((k, v) => MapEntry('$k', v)),
     'assisted': legacyHint,
     'hints': hints.toList(),
   };
@@ -247,7 +258,10 @@ class Training extends ChangeNotifier {
     final previous = speed;
     p.overrideRate = rate;
     if (p.phase == Phase.audio || p.phase == Phase.answer) {
-      if (p.offset > 0) p.lowestRate = min(previous, p.lowestRate ?? previous);
+      if (position > lines[sentence].startTimeMs &&
+          position < lines[sentence].endTimeMs) {
+        p.rememberRate(sentence, previous);
+      }
       if (p.phase == Phase.answer) {
         final left = ((clip.length - p.offset) / speed).ceil();
         p.remaining = max(1, left);
@@ -444,12 +458,16 @@ class Training extends ChangeNotifier {
 
   int get _readTime => (clip.length / speed).ceil();
   void _setOffset(int offset) {
-    final from = sentence;
+    final from = sentence, previous = position;
     p.offset = offset;
-    if (prompt != Prompt.hidden) {
-      final to = sentence;
-      for (int i = from; i <= to; i++) {
-        p.hints.add(i);
+    final to = sentence;
+    for (int i = from; i <= to; i++) {
+      if (prompt != Prompt.hidden) p.hints.add(i);
+      // Only include speeds used during the actual sentence, not the gap.
+      if (position > previous &&
+          previous < lines[i].endTimeMs &&
+          position > lines[i].startTimeMs) {
+        p.rememberRate(i, speed);
       }
     }
   }
@@ -525,7 +543,8 @@ class Training extends ChangeNotifier {
         stat.count++;
         p.practiced.add(i);
         if (day != null) day.practiced++;
-        final sustained = min(speed, p.lowestRate ?? speed);
+        final rate = p.rates[i] ?? speed;
+        final sustained = min(rate, p.lowestRate ?? rate);
         stat.fastest = max(stat.fastest, sustained);
         if (sustained >= 1) {
           stat.normal++;
@@ -559,7 +578,7 @@ class Training extends ChangeNotifier {
       p.remaining = plan.ready;
       p.offset = 0;
       p.lowestRate = null;
-      p.resetHints();
+      p.resetEvidence();
       _clip = _activeClip();
     }
     running = false;
@@ -612,7 +631,7 @@ class Training extends ChangeNotifier {
     _clip = _activeClip();
     p.offset = 0;
     p.repeat = repeat;
-    p.resetHints();
+    p.resetEvidence();
     running = true;
     error = null;
     _clock.start();

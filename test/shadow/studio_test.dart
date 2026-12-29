@@ -110,4 +110,34 @@ void main() {
     await tester.tap(target);
     expect(picked, 2);
   });
+  testWidgets('speed and infinite practice controls work on narrow screens', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 580));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final engine = Engine(), plan = Plan.presets()[1]..ready = 0;
+    final task = Training(
+      engine,
+      lines,
+      plan,
+      schedule(lines, plan),
+      {},
+      Progress(),
+      () {},
+    );
+    await tester.pumpWidget(MaterialApp(home: PracticeView(task, [])));
+    await tester.pump();
+    await tester.tap(find.byTooltip('加速'));
+    await tester.pumpAndSettle();
+    expect(task.speed, .85);
+    await tester.tap(find.byTooltip('无限跟读本句'));
+    await tester.pumpAndSettle();
+    expect(task.looping, isTrue);
+    await tester.tap(find.byTooltip('退出无限跟读，继续原进度'));
+    await tester.pumpAndSettle();
+    expect(task.looping, isFalse);
+    await tester.pumpWidget(const SizedBox());
+    await task.close();
+    task.dispose();
+  });
 }

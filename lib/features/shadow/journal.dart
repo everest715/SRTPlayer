@@ -283,7 +283,7 @@ class Lesson {
             position.remaining = 0;
             position.offset = 0;
             position.lowestRate = null;
-            position.resetHints();
+            position.resetEvidence();
           }
 
           final scheduled = p.suspended ?? p;

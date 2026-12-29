@@ -468,4 +468,38 @@ void main() {
       task.dispose();
     },
   );
+  test(
+    'slowing down during sentence two preserves normal speed for sentence one',
+    () async {
+      final plan = Plan(
+        '连读',
+        [const Round(Practice.shadow, 1)],
+        unit: UnitKind.passage,
+        ready: 0,
+        tail: 0,
+      );
+      final task = Training(
+        e,
+        lines,
+        plan,
+        schedule(lines, plan),
+        {},
+        Progress(),
+        () {},
+      );
+      task.resume();
+      await tick();
+      e.pos.add(const Duration(milliseconds: 1200));
+      await tick();
+      task.changeSpeed(.7);
+      await tick();
+      expect(Progress.parse(task.p.toJson()).rates[0], 1);
+      e.end.add(null);
+      await tick();
+      expect(task.p.normal, {0});
+      expect(task.record(1).fastest, .7);
+      await task.close();
+      task.dispose();
+    },
+  );
 }
