@@ -1,0 +1,383 @@
+import 'dart:async';
+import 'dart:math';
+import 'package:flutter/foundation.dart';
+import '../../core/audio/audio_player_service.dart';
+import '../../models/sentence.dart';
+import 'plan.dart';
+
+enum Phase { ready, audio, answer, tail, gap, done }
+
+class Record {
+  int count = 0, extra = 0, hidden = 0, normal = 0, last = 0;
+  double fastest = 0;
+  bool hard = false, mastered = false;
+  Record();
+  Record.parse(Map m) {
+    count = m['count'];
+    extra = m['extra'];
+    hidden = m['hidden'];
+    normal = m['normal'];
+    fastest = (m['fastest'] as num).toDouble();
+    last = m['last'];
+    hard = m['hard'];
+    mastered = m['mastered'];
+  }
+  Map<String, dynamic> toJson() => {
+    'count': count,
+    'extra': extra,
+    'hidden': hidden,
+    'normal': normal,
+    'last': last,
+    'fastest': fastest,
+    'hard': hard,
+    'mastered': mastered,
+  };
+}
+
+class Progress {
+  int cursor = 0, offset = 0, remaining = 0, elapsed = 0, bonus = 0;
+  Phase phase = Phase.ready;
+  bool repeat = false;
+  final finished = <int>{}, normal = <int>{}, hidden = <int>{};
+  Progress();
+  Progress.parse(Map m) {
+    cursor = m['cursor'];
+    offset = m['offset'];
+    remaining = m['remaining'];
+    elapsed = m['elapsed'];
+    bonus = m['bonus'];
+    phase = Phase.values.byName(m['phase']);
+    repeat = m['repeat'];
+    finished.addAll(List<int>.from(m['finished']));
+    normal.addAll(List<int>.from(m['normal']));
+    hidden.addAll(List<int>.from(m['hidden']));
+  }
+  Map<String, dynamic> toJson() => {
+    'cursor': cursor,
+    'offset': offset,
+    'remaining': remaining,
+    'elapsed': elapsed,
+    'phase': phase.name,
+    'bonus': bonus,
+    'repeat': repeat,
+    'finished': finished.toList(),
+    'normal': normal.toList(),
+    'hidden': hidden.toList(),
+  };
+}
+
+class Training extends ChangeNotifier {
+  Training(
+    this.audio,
+    this.lines,
+    this.plan,
+    this.clips,
+    this.records,
+    this.p,
+    this.persist,
+  ) {
+    if (p.cursor < 0 || p.cursor >= clips.length) {
+      throw const FormatException('训练记录超出范围');
+    }
+  }
+  final AudioPlayerService audio;
+  final List<Sentence> lines;
+  final Plan plan;
+  final List<Clip> clips;
+  final Map<int, Record> records;
+  final Progress p;
+  final void Function() persist;
+  Clip get clip => clips[p.cursor];
+  bool get done => p.phase == Phase.done;
+  bool running = false;
+  String? error;
+  final _clock = Stopwatch();
+  int get elapsed => p.elapsed + _clock.elapsedMilliseconds;
+  int get position => clip.start + p.offset;
+  int get sentence {
+    for (var i = clip.last; i > clip.first; i--) {
+      if (lines[i].startTimeMs <= position) return i;
+    }
+    return clip.first;
+  }
+
+  Record record(int i) => records.putIfAbsent(i, Record.new);
+  int _epoch = 0;
+  final _subscriptions = <StreamSubscription>[];
+  Future<void> _queue = Future.value();
+  Timer? _timer;
+  bool _closed = false;
+  int _lastSave = 0;
+  int get roundCount => p.finished.length + p.bonus;
+
+  void _update({bool checkpoint = true}) {
+    if (_closed) return;
+    if (checkpoint || elapsed - _lastSave >= 5000) {
+      p.elapsed = elapsed;
+      _clock.reset();
+      _lastSave = elapsed;
+      persist();
+    }
+    notifyListeners();
+  }
+
+  void _cancel() {
+    _epoch++;
+    _timer?.cancel();
+    for (final sub in _subscriptions) {
+      unawaited(sub.cancel());
+    }
+    _subscriptions.clear();
+  }
+
+  void _command(Future<void> Function(int id) run) {
+    final id = _epoch;
+    _queue = _queue.then((_) async {
+      if (id != _epoch) return;
+      try {
+        await run(id);
+      } catch (e) {
+        _fail(id, e);
+      }
+    });
+  }
+
+  void _fail(int id, Object e) {
+    if (_closed || id != _epoch) return;
+    error = '播放失败 $e';
+    running = false;
+    _clock.stop();
+    _cancel();
+    _update();
+  }
+
+  void pause() {
+    if (!running || _closed) return;
+    _cancel();
+    running = false;
+    _clock.stop();
+    _command((_) => audio.pause());
+    _update();
+  }
+
+  void resume() {
+    if (done || running || _closed) return;
+    running = true;
+    error = null;
+    _clock.start();
+    if (p.phase == Phase.audio) {
+      _play();
+    } else {
+      _wait(p.phase, p.remaining > 0 ? p.remaining : plan.ready);
+    }
+  }
+
+  void _wait(Phase phase, int ms) {
+    _cancel();
+    p.phase = phase;
+    p.remaining = ms;
+    _command((_) => audio.pause());
+    if (ms <= 0) {
+      skipWait();
+      return;
+    }
+    final clock = Stopwatch()..start();
+    _timer = Timer.periodic(const Duration(milliseconds: 50), (_) {
+      p.remaining = max(0, ms - clock.elapsedMilliseconds);
+      if (p.remaining == 0) {
+        skipWait();
+      } else {
+        _update(checkpoint: false);
+      }
+    });
+    _update();
+  }
+
+  void skipWait() {
+    if (!running) return;
+    final phase = p.phase;
+    if (phase == Phase.audio || done) return;
+    _cancel();
+    p.remaining = 0;
+    switch (phase) {
+      case Phase.ready:
+        if (clip.rule.practice == Practice.silent) {
+          _wait(Phase.answer, _readTime);
+        } else {
+          _play();
+        }
+      case Phase.answer:
+        _finishRound();
+      case Phase.tail:
+        _advance();
+      case Phase.gap:
+        _wait(Phase.ready, plan.ready);
+      default:
+        break;
+    }
+  }
+
+  int get _readTime => (clip.length / clip.rule.speed).ceil();
+  void _play() {
+    _cancel();
+    p.phase = Phase.audio;
+    final c = clip;
+    final from = c.start + p.offset.clamp(0, c.length - 1);
+    _command((id) async {
+      await audio.setSpeed(c.rule.speed);
+      if (id != _epoch) return;
+      await audio.playSegment(c.start, c.end, fromMs: from);
+      if (id != _epoch) return;
+      _subscriptions.add(
+        audio.positionStream.listen((v) {
+          if (id != _epoch) return;
+          p.offset = (v.inMilliseconds - c.start).clamp(0, c.length);
+          _update(checkpoint: false);
+        }, onError: (Object e) => _fail(id, e)),
+      );
+      _subscriptions.add(
+        audio.playerCompleteStream.listen((_) {
+          if (id != _epoch) return;
+          p.offset = c.length;
+          if (c.rule.practice == Practice.echo) {
+            _wait(Phase.answer, _readTime);
+          } else {
+            _finishRound();
+          }
+        }),
+      );
+      _subscriptions.add(
+        audio.playingStream.listen((value) {
+          if (id == _epoch && !value) pause();
+        }),
+      );
+    });
+    _update();
+  }
+
+  void _finishRound() {
+    final c = clip;
+    if (p.repeat) {
+      p.bonus++;
+    } else {
+      p.finished.add(p.cursor);
+    }
+    for (int i = c.first; i <= c.last; i++) {
+      final stat = record(i);
+      stat.last = DateTime.now().millisecondsSinceEpoch;
+      stat.count++;
+      stat.fastest = max(stat.fastest, c.rule.speed);
+      if (c.rule.practice != Practice.listen) {
+        if (c.rule.speed >= 1) {
+          stat.normal++;
+          p.normal.add(i);
+        }
+        if (c.rule.prompt == Prompt.hidden) {
+          stat.hidden++;
+          p.hidden.add(i);
+        }
+      }
+    }
+    _wait(Phase.tail, plan.tail);
+  }
+
+  void _advance() {
+    if (p.repeat && !p.finished.contains(p.cursor)) {
+      _move(p.cursor, Phase.ready, 0);
+      return;
+    }
+    if (p.cursor + 1 == clips.length) {
+      _end();
+      return;
+    }
+    final gap = clips[p.cursor + 1].first != clip.first;
+    _move(p.cursor + 1, gap ? Phase.gap : Phase.ready, gap ? plan.gap : 0);
+  }
+
+  void _move(int index, Phase phase, int delay, {bool repeat = false}) {
+    _cancel();
+    p.cursor = index;
+    p.offset = 0;
+    p.repeat = repeat;
+    running = true;
+    error = null;
+    _clock.start();
+    _wait(phase, delay);
+  }
+
+  void _end() {
+    _cancel();
+    running = false;
+    _clock.stop();
+    p.phase = Phase.done;
+    p.repeat = false;
+    _command((_) => audio.pause());
+    _update();
+  }
+
+  void next() {
+    final i = clips.indexWhere(
+      (c) => c.first != clip.first && !c.review,
+      p.cursor + 1,
+    );
+    if (i < 0) {
+      _end();
+    } else {
+      _move(i, Phase.ready, plan.ready);
+    }
+  }
+
+  void restart({bool previous = false}) {
+    int i = p.cursor;
+    while (i > 0 && clips[i - 1].first == clips[i].first) {
+      i--;
+    }
+    if (previous && i > 0) {
+      i--;
+      while (i > 0 && clips[i].review) {
+        i--;
+      }
+      while (i > 0 && clips[i - 1].first == clips[i].first) {
+        i--;
+      }
+    }
+    _move(i, Phase.ready, plan.ready);
+  }
+
+  void again() {
+    final r = record(sentence);
+    if (++r.extra >= 2 && !r.mastered) r.hard = true;
+    // An unfinished round is replayed as an extra before the scheduled round.
+
+    _move(p.cursor, Phase.ready, 0, repeat: true);
+  }
+
+  void master() {
+    record(sentence)
+      ..mastered = true
+      ..hard = false;
+    next();
+  }
+
+  void toggleHard(int index) {
+    final r = record(index);
+    r.hard = !r.hard;
+    if (r.hard) r.mastered = false;
+    _update();
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    pause();
+    _closed = true;
+    _cancel();
+    await _queue;
+    await audio.dispose();
+  }
+
+  @override
+  void dispose() {
+    unawaited(close());
+    super.dispose();
+  }
+}

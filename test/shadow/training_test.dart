@@ -1,0 +1,142 @@
+import 'dart:async';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:srt_player/features/shadow/training.dart';
+import 'package:srt_player/features/shadow/plan.dart';
+import 'package:srt_player/core/audio/audio_player_service.dart';
+import 'package:srt_player/models/sentence.dart';
+
+class Engine extends Fake implements AudioPlayerService {
+  final played = <int>[], rates = <double>[];
+  final end = StreamController<void>.broadcast(),
+      pos = StreamController<Duration>.broadcast(),
+      playing = StreamController<bool>.broadcast();
+  @override
+  Stream<void> get playerCompleteStream => end.stream;
+  @override
+  Stream<Duration> get positionStream => pos.stream;
+  @override
+  Stream<bool> get playingStream => playing.stream;
+  @override
+  Future<void> pause() async {}
+  @override
+  Future<void> dispose() async {
+    await end.close();
+    await pos.close();
+    await playing.close();
+  }
+
+  @override
+  Future<void> setSpeed(double speed) async {
+    rates.add(speed);
+  }
+
+  @override
+  Future<void> playSegment(int startMs, int endMs, {int? fromMs}) async {
+    played.add(fromMs!);
+  }
+}
+
+void main() {
+  final lines = List.generate(
+    2,
+    (i) => Sentence(
+      audioFileId: 1,
+      index: i,
+      text: 'abc',
+      startTimeMs: 1000 * i,
+      endTimeMs: 1000 * i + 1000,
+    ),
+  );
+  late Engine e;
+  late Training t;
+  late Plan plan;
+  Future<void> tick() => Future.delayed(Duration.zero);
+  setUp(() {
+    e = Engine();
+    plan = Plan(
+      'test',
+      [
+        const Round(Practice.listen, .8),
+        const Round(Practice.shadow, 1, Prompt.hidden),
+      ],
+      ready: 0,
+      tail: 0,
+      gap: 0,
+    );
+    t = Training(e, lines, plan, schedule(lines, plan), {}, Progress(), () {});
+  });
+  tearDown(() async {
+    await t.close();
+    t.dispose();
+  });
+  test('plays each round, stops and tracks progress', () async {
+    t.resume();
+    await tick();
+    for (int i = 0; i < 4; i++) {
+      e.end.add(null);
+      await tick();
+    }
+    expect(e.played, [0, 0, 1000, 1000]);
+    expect(e.rates, [.8, 1, .8, 1]);
+    expect(t.done, true);
+    expect(t.p.hidden, {0, 1});
+    expect(t.roundCount, 4);
+  });
+  test('countdown cancel and skip; no stale timers', () async {
+    plan.ready = 500;
+    t.resume();
+    t.pause();
+    expect(t.running, false);
+    t.resume();
+    t.skipWait();
+    await tick();
+    expect(e.played, [0]);
+    e.pos.add(const Duration(milliseconds: 275));
+    await tick();
+    e.playing.add(false);
+    await tick();
+    expect(t.running, false);
+    expect(Progress.parse(t.p.toJson()).offset, 275);
+    t.resume();
+    await tick();
+    expect(e.played.last, 275);
+  });
+  test('extra does not consume a scheduled round, restart and skip', () async {
+    t.resume();
+    await tick();
+    t.again();
+    await tick();
+    e.end.add(null);
+    await tick();
+    expect(t.p.cursor, 0);
+    expect(t.p.bonus, 1);
+    expect(t.p.finished, isEmpty);
+    t.again();
+    expect(t.record(0).hard, true);
+    t.master();
+    await tick();
+    expect(t.record(0).mastered, true);
+    expect(t.clip.first, 1);
+    t.restart(previous: true);
+    await tick();
+    expect(t.p.cursor, 0);
+  });
+  test('tail and gap can be skipped independently', () async {
+    plan.tail = 500;
+    plan.gap = 1000;
+    t.resume();
+    await tick();
+    e.end.add(null);
+    await tick();
+    expect(t.p.phase, Phase.tail);
+    t.skipWait();
+    await tick();
+    e.end.add(null);
+    await tick();
+    t.skipWait();
+    expect(t.p.phase, Phase.gap);
+    t.skipWait();
+    await tick();
+    expect(e.played.last, 1000);
+  });
+}
