@@ -5,12 +5,14 @@ import '../../models/sentence.dart';
 import 'plan.dart';
 import 'training.dart';
 import 'timeline.dart';
+import 'groups.dart';
 
 class Lesson {
   final AudioFile file;
   final List<Sentence> original;
   late List<Sentence> lines;
   Map<String, Record> archived = {};
+  bool manual = false;
   List<Cue>? _importedWords, _importedPhrases;
   Timeline get originalTimeline => Timeline(
     original,
@@ -25,6 +27,7 @@ class Lesson {
       _importedWords = null;
     }
     if (newPhrases != null) {
+      manual = false;
       phrases = newPhrases;
       _importedPhrases = null;
     }
@@ -64,6 +67,7 @@ class Lesson {
       custom[entry.key] = Plan.parse(entry.value);
     }
     final raw = jsonDecode(prefs.getString(key) ?? '{}') as Map;
+    manual = false;
     lines = original;
     _importedWords = null;
     _importedPhrases = null;
@@ -196,6 +200,7 @@ class Lesson {
       }
       days[k] = DailyTotals.parse(v);
     });
+    manual = m['manual'] == true;
     this.lines = lines;
     archived = archive;
     daily = days;
@@ -211,6 +216,7 @@ class Lesson {
 
   String export() => jsonEncode({
     'version': 1,
+    'manual': manual,
     if (!identical(original, lines)) 'timeline': Timeline.encode(lines),
     if (_importedWords != null) 'importedWords': _importedWords,
     if (_importedPhrases != null) 'importedPhrases': _importedPhrases,
@@ -348,6 +354,19 @@ class Lesson {
     phrases: Cue.parse(setup['phrases']),
     only: setup['only'] == null ? null : Set<int>.from(setup['only']),
   );
+  List<Cue> get drills {
+    if (manual || phrases.isNotEmpty) return phrases;
+    final out = <Cue>[];
+    for (final line in lines) {
+      final parts = Groups(line, words).phrases;
+      if (parts.isNotEmpty &&
+          (out.isEmpty || out.last.end <= parts.first.start)) {
+        out.addAll(parts);
+      }
+    }
+    return out;
+  }
+
   Map begin(Plan plan, int first, int last, Set<int>? only) {
     final config = {
       'plan': plan.toJson(),
@@ -356,7 +375,7 @@ class Lesson {
       'only': only?.toList(),
       'progress': Progress().toJson(),
       'phrases': plan.unit == UnitKind.phrase
-          ? phrases.map((p) => p.toJson()).toList()
+          ? drills.map((p) => p.toJson()).toList()
           : [],
     };
     buildClips(config);

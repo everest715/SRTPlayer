@@ -51,7 +51,7 @@ class Plan {
   String name;
   List<Round> rounds;
   int ready, tail, gap, lead, pad, groupSize, cycles;
-  bool intro, finale, awake;
+  bool intro, finale, awake, buildUp, approximate;
   Review review;
   UnitKind unit;
   Plan(
@@ -64,6 +64,8 @@ class Plan {
     this.pad = 150,
     this.groupSize = 5,
     this.cycles = 1,
+    this.buildUp = false,
+    this.approximate = false,
     this.intro = false,
     this.finale = false,
     this.awake = true,
@@ -132,6 +134,8 @@ class Plan {
     'pad': pad,
     'group': groupSize,
     'cycles': cycles,
+    'buildUp': buildUp,
+    'approximate': approximate,
     'intro': intro,
     'finale': finale,
     'review': review.name,
@@ -160,6 +164,8 @@ class Plan {
       pad: value('pad', 1000),
       groupSize: value('group', 10, 2),
       cycles: value('cycles', 10, 1),
+      buildUp: m['buildUp'] ?? false,
+      approximate: m['approximate'] ?? false,
       intro: m['intro'],
       finale: m['finale'],
       awake: m['awake'],
@@ -304,11 +310,29 @@ List<Clip> schedule(
     for (final (k, i) in selected.indexed) {
       if (k % plan.groupSize == 0) groupStart = i;
       if (plan.unit == UnitKind.phrase) {
-        for (final c in phrases.where(
-          (c) => c.start >= lines[i].startTimeMs && c.end <= lines[i].endTimeMs,
-        )) {
+        final pieces = phrases
+            .where(
+              (c) =>
+                  c.start >= lines[i].startTimeMs &&
+                  c.end <= lines[i].endTimeMs,
+            )
+            .toList();
+        void drill(Cue cue) {
           for (final (r, rule) in plan.rounds.indexed) {
-            emit(i, i, rule, r, cycle, phrase: c);
+            emit(i, i, rule, r, cycle, phrase: cue);
+          }
+        }
+
+        for (final (j, c) in pieces.indexed) {
+          drill(c);
+          if (plan.buildUp && j > 0 && j + 1 < pieces.length) {
+            drill(
+              Cue(
+                pieces.first.start,
+                c.end,
+                pieces.take(j + 1).map((v) => v.text).join(' '),
+              ),
+            );
           }
         }
       }

@@ -1,3 +1,4 @@
+import 'package:srt_player/features/shadow/groups.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:srt_player/features/shadow/plan.dart';
 import 'package:srt_player/models/sentence.dart';
@@ -48,5 +49,28 @@ void main() {
     expect(clips[4].phrase, null);
     expect(masked('The dog', Prompt.initials), 'T__ d__');
     expect(masked('secret', Prompt.hidden), isNot(contains('secret')));
+  });
+  test('automatic punctuation, silence and cumulative phrase playback', () {
+    final l = lines.first.copyWith(text: 'Good day, how are you now?');
+    final g = Groups(l, []);
+    expect(g.estimated, true);
+    expect(g.breaks, {2});
+    g.breaks.add(4);
+    final plan = Plan(
+      '逐步',
+      [const Round(Practice.shadow, 1)],
+      unit: UnitKind.phrase,
+      buildUp: true,
+    );
+    expect(
+      schedule([l], plan.copy(), phrases: g.phrases).map((c) => c.phrase),
+      ['Good day,', 'how are', 'Good day, how are', 'you now?', null],
+    );
+    final actual = Groups(l.copyWith(text: 'Hi there'), [
+      const Cue(0, 200, 'Hi'),
+      const Cue(600, 900, 'there'),
+    ]);
+    expect(actual.estimated, false);
+    expect(actual.breaks, {1});
   });
 }

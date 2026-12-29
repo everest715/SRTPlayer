@@ -17,6 +17,7 @@ import 'training.dart';
 import 'compare.dart';
 import 'report.dart';
 import 'timeline.dart';
+import 'groups.dart';
 import 'calibration.dart';
 
 const modes = ['听示范', '跟随原音', '听后复述', '独立朗读'];
@@ -111,10 +112,6 @@ class _StudioState extends State<Studio> {
     Plan? override,
   }) async {
     final selected = override ?? plan;
-    if (!resume && selected.unit == UnitKind.phrase && book.phrases.isEmpty) {
-      info('请先导入意群时间轴');
-      return;
-    }
     final audio = AudioPlayerService();
     Training? training;
     try {
@@ -474,8 +471,36 @@ class _StudioState extends State<Studio> {
                   ),
               ],
             ),
-            if (plan.unit == UnitKind.phrase)
-              Text('已载入 ${book.phrases.length} 个意群，右上角可导入时间轴'),
+            if (plan.unit == UnitKind.phrase) ...[
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('调整意群'),
+                trailing: const Icon(Icons.edit_outlined),
+                subtitle: Text(
+                  '${book.phrases.isEmpty && !book.manual ? "自动切分" : "使用已保存的分组"} · 缺少词级时间时按词数估算',
+                ),
+                onTap: () => guard(() async {
+                  final cues = await editGroups(
+                    context,
+                    book.lines,
+                    book.words,
+                    book.phrases,
+                    book.manual,
+                  );
+                  if (cues != null) {
+                    book.replaceCues(newPhrases: cues);
+                    book.manual = true;
+                    await book.write();
+                  }
+                }),
+              ),
+              toggle('逐步连读意群', plan.buildUp, (v) => plan.buildUp = v),
+            ],
+            toggle(
+              '缺少词级时间时估算高亮',
+              plan.approximate,
+              (v) => plan.approximate = v,
+            ),
             if (plan.review != Review.none && plan.unit != UnitKind.passage)
               number('每组句数', plan.groupSize, 2, 10, (v) => plan.groupSize = v),
             for (int i = 0; i < plan.rounds.length; i++) roundEditor(i),
@@ -726,7 +751,7 @@ class _PracticeViewState extends State<PracticeView>
   }
 
   Widget caption(String text, Prompt prompt, TextStyle style) {
-    if (prompt != Prompt.full || widget.words.isEmpty) {
+    if (prompt != Prompt.full) {
       return Text(
         masked(text, prompt),
         textAlign: TextAlign.center,
@@ -734,11 +759,14 @@ class _PracticeViewState extends State<PracticeView>
       );
     }
     final line = t.lines[t.sentence];
-    final cues = widget.words.where(
-      (w) =>
-          w.start >= max(line.startTimeMs, t.clip.start) &&
-          w.start < min(line.endTimeMs, t.clip.end),
-    );
+    final left = max(line.startTimeMs, t.clip.start),
+        right = min(line.endTimeMs, t.clip.end);
+    var cues = inRange(widget.words, left, right);
+    final approx = cues.isEmpty && t.plan.approximate;
+    if (approx) cues = estimate(text, left, right);
+    if (cues.isEmpty) {
+      return Text(text, textAlign: TextAlign.center, style: style);
+    }
     final spans = <TextSpan>[];
     var cursor = 0;
     for (final w in cues) {
@@ -763,11 +791,12 @@ class _PracticeViewState extends State<PracticeView>
       cursor = start + w.text.length;
     }
     spans.add(TextSpan(text: text.substring(cursor)));
-    return Text.rich(
+    final rich = Text.rich(
       TextSpan(children: spans),
       textAlign: TextAlign.center,
       style: style,
     );
+    return approx ? Column(children: [rich, const Text("估算高亮")]) : rich;
   }
 
   @override
