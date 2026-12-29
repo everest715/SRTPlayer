@@ -635,7 +635,12 @@ class _PracticeViewState extends State<PracticeView>
   }
 
   Future<void> remote(MethodCall call) async {
-    if (!mounted || t.done || !ModalRoute.of(context)!.isCurrent) return;
+    if (!mounted ||
+        t.done ||
+        !ModalRoute.of(context)!.isCurrent ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
     switch (call.method) {
       case 'play':
         t.resume();

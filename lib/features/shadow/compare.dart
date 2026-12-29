@@ -165,17 +165,27 @@ class _CompareState extends State<Compare> with WidgetsBindingObserver {
     if (mode != '原音') await take.setFilePath(temp!.path);
     Future<void> start(AudioPlayer player, int delay) async {
       if (delay > 0) await Future<void>.delayed(Duration(milliseconds: delay));
-      if (id == epoch && mounted) await player.play();
+      if (id == epoch &&
+          mounted &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        await player.play();
+      }
     }
 
-    if (mode == '合听') {
-      await Future.wait([
-        start(source, max(0, -shift)),
-        start(take, max(0, shift)),
-      ]);
-    } else {
-      if (mode != '我的录音') await start(source, 0);
-      if (mode != '原音') await start(take, 0);
+    try {
+      if (mode == '合听') {
+        await Future.wait([
+          start(source, max(0, -shift)),
+          start(take, max(0, shift)),
+        ]);
+      } else {
+        if (mode != '我的录音') await start(source, 0);
+        if (mode != '原音') await start(take, 0);
+      }
+    } finally {
+      // just_audio keeps playing=true at EOF. A subsequent seek would restart
+      // the original even when the user only asked to hear their recording.
+      if (mounted && id == epoch) await stop();
     }
   }
 
