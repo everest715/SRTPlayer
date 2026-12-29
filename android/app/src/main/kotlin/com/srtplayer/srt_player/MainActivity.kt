@@ -1,6 +1,8 @@
 package com.srtplayer.srt_player
 
 import android.app.Activity
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -12,14 +14,50 @@ import java.io.File
 import java.util.UUID
 
 class MainActivity : FlutterActivity() {
+    private var session: MediaSession? = null
+
+    private fun setTransport(channel: MethodChannel, running: Boolean?) {
+        if (running == null) {
+            session?.release()
+            session = null
+            return
+        }
+        val active = session ?: MediaSession(this, "Shadowing").also {
+            session = it
+            it.setCallback(object : MediaSession.Callback() {
+                override fun onPlay() = channel.invokeMethod("play", null)
+                override fun onPause() = channel.invokeMethod("pause", null)
+                override fun onSkipToNext() = channel.invokeMethod("next", null)
+                override fun onSkipToPrevious() = channel.invokeMethod("previous", null)
+            })
+            it.isActive = true
+        }
+        active.setPlaybackState(PlaybackState.Builder()
+            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
+                PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or
+                PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+            .setState(if (running) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (running) 1f else 0f)
+            .build())
+    }
+
+    override fun onDestroy() {
+        session?.release()
+        session = null
+        super.onDestroy()
+    }
+
     private val pickFolder = 3481
     private var pending: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "srt_player/training")
-            .setMethodCallHandler { call, result ->
-                if (call.method == "awake") {
+        val training = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "srt_player/training")
+        training.setMethodCallHandler { call, result ->
+                if (call.method == "media") {
+                    setTransport(training, call.arguments as? Boolean)
+                    result.success(null)
+                } else if (call.method == "awake") {
                     window.decorView.keepScreenOn = call.arguments == true
                     result.success(null)
                 } else result.notImplemented()

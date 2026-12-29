@@ -1,7 +1,36 @@
 import Flutter
 import UIKit
+import MediaPlayer
 
 class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
+  private var trainingChannel: FlutterMethodChannel?
+  private var handlers: [(MPRemoteCommand, Any)] = []
+
+  private func setTransport(_ channel: FlutterMethodChannel, _ running: Bool?) {
+    guard let running = running else {
+      handlers.forEach { $0.0.removeTarget($0.1) }
+      handlers.removeAll()
+      MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+      return
+    }
+    if handlers.isEmpty {
+      let center = MPRemoteCommandCenter.shared()
+      for (command, name) in [(center.playCommand, "play"), (center.pauseCommand, "pause"),
+                             (center.togglePlayPauseCommand, "toggle"),
+                             (center.nextTrackCommand, "next"), (center.previousTrackCommand, "previous")] {
+        let token = command.addTarget { _ in
+          DispatchQueue.main.async { channel.invokeMethod(name, arguments: nil) }
+          return .success
+        }
+        handlers.append((command, token))
+      }
+    }
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+      MPMediaItemPropertyTitle: "影子跟读",
+      MPNowPlayingInfoPropertyPlaybackRate: running ? 1.0 : 0.0
+    ]
+  }
+
   private var pending: FlutterResult?
 
   override func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
@@ -9,7 +38,13 @@ class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
     guard let root = window?.rootViewController as? FlutterViewController else { return }
     let training = FlutterMethodChannel(name: "srt_player/training", binaryMessenger: root.binaryMessenger)
-    training.setMethodCallHandler { call, reply in
+    trainingChannel = training
+    training.setMethodCallHandler { [weak self, weak training] call, reply in
+      if call.method == "media", let training = training {
+        self?.setTransport(training, call.arguments as? Bool)
+        reply(nil)
+        return
+      }
       guard call.method == "awake" else { reply(FlutterMethodNotImplemented); return }
       UIApplication.shared.isIdleTimerDisabled = call.arguments as? Bool ?? false
       reply(nil)

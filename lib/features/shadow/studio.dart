@@ -593,6 +593,35 @@ class _PracticeViewState extends State<PracticeView>
   bool reveal = false, controls = true;
   Prompt? overridePrompt;
   static const device = MethodChannel('srt_player/training');
+  bool? media;
+  Future<void> publish(bool? playing) async {
+    if (media == playing || !(Platform.isAndroid || Platform.isIOS)) return;
+    media = playing;
+    try {
+      await device.invokeMethod('media', playing);
+    } on PlatformException catch (e) {
+      debugPrint('$e');
+    } on MissingPluginException {
+      debugPrint('媒体按键不可用');
+    }
+  }
+
+  Future<void> remote(MethodCall call) async {
+    if (!mounted || t.done || !ModalRoute.of(context)!.isCurrent) return;
+    switch (call.method) {
+      case 'play':
+        t.resume();
+      case 'pause':
+        t.pause();
+      case 'toggle':
+        t.running ? t.pause() : t.resume();
+      case 'next':
+        t.next();
+      case 'previous':
+        t.restart(previous: true);
+    }
+  }
+
   bool awake = false;
   Future<void> screen(bool on) async {
     if (awake == on || !(Platform.isIOS || Platform.isAndroid)) return;
@@ -608,12 +637,14 @@ class _PracticeViewState extends State<PracticeView>
 
   void changed() {
     screen(t.plan.awake && t.running);
+    publish(t.done ? null : t.running);
   }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    device.setMethodCallHandler(remote);
     t.addListener(changed);
     t.resume();
   }
@@ -630,6 +661,8 @@ class _PracticeViewState extends State<PracticeView>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     t.removeListener(changed);
+    device.setMethodCallHandler(null);
+    publish(null);
     screen(false);
     t.pause();
     super.dispose();
