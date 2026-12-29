@@ -17,6 +17,9 @@ class SrtParseError {
   final String content;
   final String message;
 
+  @override
+  String toString() => '第 $lineNumber 行 $message $content';
+
   SrtParseError({
     required this.lineNumber,
     required this.content,
@@ -44,49 +47,72 @@ class SrtParser {
       return SrtParseResult(entries: entries, errors: errors);
     }
 
-    final blocks = input.trim().split(RegExp(r'\n\s*\n'));
-
-    for (final block in blocks) {
-      final lines = block.split('\n');
+    final source = input
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .split('\n');
+    int cursor = 0;
+    while (cursor < source.length) {
+      if (source[cursor].trim().isEmpty) {
+        cursor++;
+        continue;
+      }
+      final first = cursor;
+      while (cursor < source.length && source[cursor].trim().isNotEmpty) {
+        cursor++;
+      }
+      final lines = source.sublist(first, cursor);
       if (lines.length < 2) {
-        errors.add(SrtParseError(
-          lineNumber: 0,
-          content: block,
-          message: 'Block has fewer than 2 lines',
-        ));
+        errors.add(
+          SrtParseError(
+            lineNumber: first + 1,
+            content: lines.first,
+            message: '缺少时间轴',
+          ),
+        );
         continue;
       }
 
       final indexLine = lines[0].trim();
       final index = int.tryParse(indexLine);
       if (index == null) {
-        errors.add(SrtParseError(
-          lineNumber: 1,
-          content: indexLine,
-          message: 'Invalid index: "$indexLine"',
-        ));
+        errors.add(
+          SrtParseError(
+            lineNumber: first + 1,
+            content: indexLine,
+            message: '无效序号',
+          ),
+        );
         continue;
       }
 
       final timeLine = lines.length > 1 ? lines[1].trim() : '';
       final timeRegex = RegExp(
-        r'(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})',
+        r'^(\d{2}):([0-5]\d):([0-5]\d)[,.](\d{3})\s*-->\s*(\d{2}):([0-5]\d):([0-5]\d)[,.](\d{3})',
       );
       final timeMatch = timeRegex.firstMatch(timeLine);
       if (timeMatch == null) {
-        errors.add(SrtParseError(
-          lineNumber: 2,
-          content: timeLine,
-          message: 'Invalid timestamp: "$timeLine"',
-        ));
+        errors.add(
+          SrtParseError(
+            lineNumber: first + 2,
+            content: timeLine,
+            message: '无效时间轴',
+          ),
+        );
         continue;
       }
 
       final startMs = _parseTimestamp(
-        timeMatch.group(1)!, timeMatch.group(2)!, timeMatch.group(3)!, timeMatch.group(4)!,
+        timeMatch.group(1)!,
+        timeMatch.group(2)!,
+        timeMatch.group(3)!,
+        timeMatch.group(4)!,
       );
       final endMs = _parseTimestamp(
-        timeMatch.group(5)!, timeMatch.group(6)!, timeMatch.group(7)!, timeMatch.group(8)!,
+        timeMatch.group(5)!,
+        timeMatch.group(6)!,
+        timeMatch.group(7)!,
+        timeMatch.group(8)!,
       );
 
       final rawText = lines.length > 2
@@ -94,14 +120,26 @@ class SrtParser {
           : '';
 
       // Strip HTML tags (e.g. <font color="#ffff00"><i>word</i></font>)
-      final text = rawText.replaceAll(RegExp(r'<[^>]+>'), '');
+      final text = rawText.replaceAll(RegExp(r'<[^>]+>'), '').trim();
+      if (endMs <= startMs || text.isEmpty) {
+        errors.add(
+          SrtParseError(
+            lineNumber: first + (endMs <= startMs ? 2 : 3),
+            content: endMs <= startMs ? timeLine : rawText,
+            message: endMs <= startMs ? '结束时间必须晚于开始时间' : '字幕为空',
+          ),
+        );
+        continue;
+      }
 
-      entries.add(ParsedSentence(
-        index: index,
-        startTimeMs: startMs,
-        endTimeMs: endMs,
-        text: text,
-      ));
+      entries.add(
+        ParsedSentence(
+          index: index,
+          startTimeMs: startMs,
+          endTimeMs: endMs,
+          text: text,
+        ),
+      );
     }
 
     return SrtParseResult(entries: entries, errors: errors);

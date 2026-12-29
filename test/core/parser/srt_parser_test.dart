@@ -41,8 +41,7 @@ void main() {
     test('handles empty text gracefully', () {
       const input = '1\n00:00:01,000 --> 00:00:03,500\n';
       final result = SrtParser.parse(input);
-      expect(result, hasLength(1));
-      expect(result[0].text, isEmpty);
+      expect(result, isEmpty);
     });
 
     test('parses Chinese text correctly', () {
@@ -63,7 +62,7 @@ void main() {
       final result = SrtParser.parseWithErrors(input);
       expect(result.entries, hasLength(1));
       expect(result.errors, isNotEmpty);
-      expect(result.errors.first.lineNumber, greaterThan(0));
+      expect(result.errors.first.lineNumber, 6);
     });
   });
 }

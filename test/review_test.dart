@@ -14,6 +14,7 @@ import 'package:srt_player/core/storage/sentence_repository.dart';
 import 'package:srt_player/core/storage/speed_setting_repository.dart';
 import 'package:srt_player/core/storage/play_progress_repository.dart';
 import 'package:srt_player/core/audio/audio_player_service.dart';
+import 'package:srt_player/core/parser/srt_parser.dart';
 import 'package:srt_player/providers/app_providers.dart';
 import 'package:srt_player/features/player/domain/player_notifier.dart';
 import 'package:srt_player/features/player/domain/player_state.dart';
@@ -243,6 +244,13 @@ void main() {
     expect(c.read(dictationProvider).diffResult, isNull);
     d.reset();
     expect(c.read(dictationProvider).originalText, 'next');
+  });
+  test('B11 rejects invalid blocks with absolute line numbers', () {
+    final r = SrtParser.parseWithErrors(
+      '1\n00:00:03,000 --> 00:00:01,000\na\n\n2\n00:00:00,000 --> 00:00:00,000\nb\n\n3\n00:00:02,000 --> 00:00:03,000\n<i></i>\n\n4\ninvalid\nc',
+    );
+    expect(r.entries, isEmpty);
+    expect(r.errors.map((e) => e.lineNumber), [2, 6, 11, 14]);
   });
   testWidgets('B07 invalid duration renders safely', (t) async {
     lines.end = 0;
