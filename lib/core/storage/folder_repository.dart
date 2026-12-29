@@ -1,3 +1,4 @@
+import 'shadow_cleanup.dart';
 import 'package:sqflite/sqflite.dart';
 import '../../models/folder.dart';
 import 'database.dart';
@@ -53,11 +54,12 @@ class FolderRepository {
     final db = await _db();
     final files = await db.query(
       'audio_files',
-      columns: ['audioUri'],
+      columns: ['id', 'audioUri'],
       where: 'folderId = ?',
       whereArgs: [id],
     );
     await db.delete('folders', where: 'id = ?', whereArgs: [id]);
+    await removeTraining(files.map((f) => f['id'] as int), folder: id);
     for (final file in files) {
       await AudioLibrary.remove(file['audioUri'] as String);
     }

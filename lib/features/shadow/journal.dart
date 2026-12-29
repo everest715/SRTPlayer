@@ -28,6 +28,7 @@ class Lesson {
   ]);
   Map<int, Record> records = {};
   List<Cue> words = [], phrases = [];
+  int historyMs = 0;
   Map? saved;
   Map<String, Plan> custom = {};
   late Plan selected;
@@ -43,6 +44,7 @@ class Lesson {
     words = [];
     phrases = [];
     saved = null;
+    historyMs = 0;
     final fallback =
         prefs.getString(folderKey) ?? prefs.getString('${prefix}default');
     selected = fallback == null
@@ -95,6 +97,9 @@ class Lesson {
         throw const FormatException('训练进度无效');
       }
     }
+    final history = m['historyMs'] ?? 0;
+    if (history is! int || history < 0) throw const FormatException('练习时长无效');
+    historyMs = history;
     words = w;
     phrases = ph;
     selected = selectedPlan;
@@ -104,6 +109,7 @@ class Lesson {
 
   String export() => jsonEncode({
     'version': 1,
+    'historyMs': historyMs,
     'lesson': signature,
     'records': records.map((i, v) => MapEntry('$i', v)),
     'selected': selected,
@@ -141,6 +147,7 @@ class Lesson {
           : [],
     };
     buildClips(config);
+    historyMs += (saved?['progress']?['elapsed'] as int?) ?? 0;
     selected = plan.copy();
     return saved = config;
   }

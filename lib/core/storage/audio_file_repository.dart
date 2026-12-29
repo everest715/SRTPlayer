@@ -1,3 +1,4 @@
+import 'shadow_cleanup.dart';
 import 'package:sqflite/sqflite.dart';
 import '../../models/audio_file.dart';
 import 'database.dart';
@@ -69,6 +70,7 @@ class AudioFileRepository {
     final db = await _db();
     final file = await getById(id);
     await db.delete('audio_files', where: 'id = ?', whereArgs: [id]);
+    await removeTraining([id]);
     if (file != null) await AudioLibrary.remove(file.audioUri);
   }
 

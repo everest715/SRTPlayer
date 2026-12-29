@@ -15,6 +15,7 @@ import 'journal.dart';
 import 'plan.dart';
 import 'training.dart';
 import 'compare.dart';
+import 'report.dart';
 
 const modes = ['听示范', '跟随原音', '听后复述', '独立朗读'];
 const prompts = ['全文', '挖空', '首字母', '隐藏'];
@@ -332,6 +333,7 @@ class _StudioState extends State<Studio> {
 
   @override
   Widget build(BuildContext context) {
+    final advice = Advice.forLesson(book);
     final checkpoint = book.saved;
     final theme = Theme.of(context);
     final resumes =
@@ -340,6 +342,16 @@ class _StudioState extends State<Studio> {
       appBar: AppBar(
         title: const Text('影子跟读'),
         actions: [
+          IconButton(
+            tooltip: '家长报告',
+            icon: const Icon(Icons.insights),
+            onPressed: busy
+                ? null
+                : () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => FamilyReport(book)),
+                  ),
+          ),
           PopupMenuButton<String>(
             enabled: !busy,
             onSelected: (v) => guard(() => manage(v)),
@@ -544,6 +556,18 @@ class _StudioState extends State<Studio> {
                 ),
                 toggle('训练时屏幕常亮', plan.awake, (v) => plan.awake = v),
               ],
+            ),
+            Card(
+              child: ListTile(
+                title: Text('建议 · ${advice.plan.name}'),
+                subtitle: Text(advice.reason),
+                trailing: const Icon(Icons.play_circle),
+                onTap: () => guard(() {
+                  first = 0;
+                  last = book.lines.length - 1;
+                  return run(only: advice.only, override: advice.plan);
+                }),
+              ),
             ),
             if (book.hard.isNotEmpty)
               OutlinedButton(
