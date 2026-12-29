@@ -1,3 +1,4 @@
+import '../../shadow/today.dart';
 import '../../shadow/revision.dart';
 import '../../shadow/study.dart';
 import 'package:flutter/material.dart';
@@ -212,8 +213,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           }
 
           return ListView.builder(
-            itemCount: folders.length + files.length,
-            itemBuilder: (context, index) {
+            itemCount: folders.length + files.length + 1,
+            itemBuilder: (context, position) {
+              if (position == 0) {
+                return TodayCard(
+                  revision: (files, foldersAsync.valueOrNull),
+                  load: () => loadBooks(
+                    ref.read(audioFileRepositoryProvider),
+                    ref.read(sentenceRepositoryProvider),
+                  ),
+                );
+              }
+              final index = position - 1;
               if (index < folders.length) {
                 final folder = folders[index];
                 return _buildFolderTile(folder);

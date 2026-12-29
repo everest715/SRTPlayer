@@ -1,3 +1,5 @@
+import 'package:srt_player/features/shadow/today.dart';
+import 'package:flutter/material.dart';
 import 'package:srt_player/features/shadow/revision.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -100,4 +102,56 @@ void main() {
       expect(reviewBatches(upcoming(books)).single.clips.length, 2);
     },
   );
+  test(
+    'daily plan prioritizes overdue, avoids duplicate hard tasks and scopes new sentences',
+    () async {
+      final a = books.first, b = books.last;
+      a.records[0] = Record()
+        ..practicedOn(1)
+        ..hard = true;
+      a.records[1] = Record()..practicedOn(10);
+      a.records[2] = Record()..hard = true;
+      await DailyPlan(books, 10).configure(2, 2);
+      final plan = DailyPlan(books, 10);
+      expect(plan.reviews.single.index, 0);
+      expect(plan.hard.single.index, 2);
+      expect(plan.fresh.single.book, b);
+      expect(plan.completed, 1);
+      expect(plan.tasks.map((q) => q.title), ['到期复习', '今日新句', '难句强化']);
+      a.records[0]!.practicedOn(10);
+      b.records[0] = Record()..practicedOn(10);
+      expect(DailyPlan(books, 10).remaining, 1);
+      expect(DailyPlan(books, 11).fresh.length, 2);
+      await a.switchStudent('B');
+      b.load();
+      expect(DailyPlan(books, 10).goal, 5);
+      expect(DailyPlan(books, 10).course, isNull);
+    },
+  );
+  testWidgets('home shows today and goal settings, including folders', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            children: [TodayCard(load: () async => books, revision: 0)],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('开始今日跟读'), findsOneWidget);
+    await tester.tap(find.text('查看安排'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('今日新句 · A2'), findsOneWidget);
+    await tester.tap(find.byTooltip('每日任务设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('每天 5 个新句'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+  });
 }
