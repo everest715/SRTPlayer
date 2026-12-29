@@ -93,8 +93,33 @@ class Lesson {
       final steps = buildClips(checkpoint);
       if (p.cursor < 0 ||
           p.cursor >= steps.length ||
-          p.finished.any((i) => i < 0 || i >= steps.length)) {
+          p.finished.any((i) => i < 0 || i >= steps.length) ||
+          {
+            ...p.normal,
+            ...p.hidden,
+            ...p.partial,
+          }.any((i) => i < 0 || i >= lines.length)) {
         throw const FormatException('训练进度无效');
+      }
+      final c = steps[p.cursor];
+      final start = p.startLine ?? c.first;
+      if (start < c.first || start > c.last) {
+        throw const FormatException('连读起点无效');
+      }
+      final length = start == c.first
+          ? c.length
+          : c.end - lines[start].startTimeMs;
+      final limit = p.phase == Phase.answer
+          ? (length / c.rule.speed).ceil()
+          : 5000;
+      if (length <= 0 ||
+          p.offset < 0 ||
+          p.offset > length ||
+          p.remaining < 0 ||
+          p.remaining > limit ||
+          p.elapsed < 0 ||
+          p.bonus < 0) {
+        throw const FormatException('训练时间或次数无效');
       }
     }
     final history = m['historyMs'] ?? 0;

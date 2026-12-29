@@ -138,13 +138,13 @@ class _StudioState extends State<Studio> {
         },
       );
       final task = training;
-      final result = await Navigator.push<String>(
-        context,
-        MaterialPageRoute(
-          builder: (_) => PracticeView(task, book.words, source: source),
-        ),
+      final route = MaterialPageRoute<String>(
+        builder: (_) => PracticeView(task, book.words, source: source),
       );
+      final result = await Navigator.push<String>(context, route);
       await task.close();
+      // Detach the old headset handler before opening another practice page.
+      await route.completed;
       if (!mounted) return;
       if (result == 'hard') {
         await run(only: book.hard, override: Plan.presets()[1]);
@@ -762,6 +762,7 @@ class _PracticeViewState extends State<PracticeView>
           '${c.phrase == null ? '' : '意群 · '}第 ${c.round + 1}/${t.plan.rounds.length} 遍';
       if (t.done) {
         final completed = <int>{
+          ...p.partial,
           for (final k in p.finished)
             if (!t.clips[k].review &&
                 t.clips[k].phrase == null &&
@@ -945,11 +946,13 @@ class _PracticeViewState extends State<PracticeView>
                                 children: [
                                   OutlinedButton(
                                     onPressed: t.again,
-                                    child: const Text('再来一次'),
+                                    child: Text(t.continuous ? '重放本段' : '再来一次'),
                                   ),
                                   OutlinedButton(
                                     onPressed: () => t.restart(),
-                                    child: const Text('重练本句'),
+                                    child: Text(
+                                      t.continuous ? '从本句重播' : '重练本句',
+                                    ),
                                   ),
                                   OutlinedButton(
                                     onPressed: t.master,

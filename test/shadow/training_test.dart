@@ -193,4 +193,73 @@ void main() {
       task.dispose();
     },
   );
+  test(
+    'continuous playback seeks within the passage and credits only the played suffix',
+    () async {
+      final passage = Plan(
+        '全文',
+        [const Round(Practice.shadow, 1)],
+        unit: UnitKind.passage,
+        ready: 0,
+        tail: 0,
+      );
+      final task = Training(
+        e,
+        lines,
+        passage,
+        schedule(lines, passage),
+        {},
+        Progress(),
+        () {},
+      );
+      task.resume();
+      await tick();
+      task.next();
+      await tick();
+      expect(e.played.last, 1000);
+      expect(Progress.parse(task.p.toJson()).startLine, 1);
+      task.restart(previous: true);
+      await tick();
+      expect(e.played.last, 0);
+      task.next();
+      await tick();
+      e.end.add(null);
+      await tick();
+      expect(task.p.normal, {1});
+      expect(task.p.partial, {1});
+      expect(task.p.finished, isEmpty);
+      expect(task.done, isTrue);
+      await task.close();
+      task.dispose();
+    },
+  );
+  test('intro and review navigation retain first sentence and cycle', () async {
+    plan.intro = true;
+    plan.cycles = 2;
+    plan.review = Review.group;
+    final task = Training(
+      e,
+      lines,
+      plan,
+      schedule(lines, plan),
+      {},
+      Progress(),
+      () {},
+    );
+    task.resume();
+    task.next();
+    task.next();
+    await tick();
+    expect(task.p.cursor, 1);
+    task.next();
+    task.next();
+    task.restart();
+    await tick();
+    expect(task.clip.cycle, 1);
+    task.restart(previous: true);
+    expect(task.clip.cycle, 0);
+    expect(task.sentence, 1);
+    await task.close();
+    task.dispose();
+  });
 }

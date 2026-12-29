@@ -39,7 +39,11 @@ class Progress {
   Phase phase = Phase.ready;
   bool repeat = false, assisted = false;
   Prompt? promptOverride;
-  final finished = <int>{}, normal = <int>{}, hidden = <int>{};
+  int? startLine;
+  final finished = <int>{},
+      normal = <int>{},
+      hidden = <int>{},
+      partial = <int>{};
   Progress();
   Progress.parse(Map m) {
     cursor = m['cursor'];
@@ -49,11 +53,13 @@ class Progress {
     bonus = m['bonus'];
     phase = Phase.values.byName(m['phase']);
     repeat = m['repeat'];
+    startLine = m['startLine'];
     assisted = m['assisted'] ?? false;
     if (m['promptOverride'] != null) {
       promptOverride = Prompt.values.byName(m['promptOverride']);
     }
     finished.addAll(List<int>.from(m['finished']));
+    partial.addAll(List<int>.from(m['partial'] ?? []));
     normal.addAll(List<int>.from(m['normal']));
     hidden.addAll(List<int>.from(m['hidden']));
   }
@@ -65,9 +71,11 @@ class Progress {
     'phase': phase.name,
     'bonus': bonus,
     'repeat': repeat,
+    'startLine': startLine,
     'assisted': assisted,
     'promptOverride': promptOverride?.name,
     'finished': finished.toList(),
+    'partial': partial.toList(),
     'normal': normal.toList(),
     'hidden': hidden.toList(),
   };
@@ -94,7 +102,25 @@ class Training extends ChangeNotifier {
   final Map<int, Record> records;
   final Progress p;
   final void Function() persist;
-  Clip get clip => clips[p.cursor];
+  Clip get scheduled => clips[p.cursor];
+  late Clip _clip = _activeClip();
+  Clip get clip => _clip;
+
+  Clip _activeClip() {
+    final c = scheduled, first = p.startLine;
+    if (first == null || first == c.first) return c;
+    return Clip(
+      first,
+      c.last,
+      lines[first].startTimeMs,
+      c.end,
+      c.rule,
+      c.round,
+      c.cycle,
+      label: c.label,
+    );
+  }
+
   bool get done => p.phase == Phase.done;
   bool running = false;
   String? error;
@@ -300,8 +326,12 @@ class Training extends ChangeNotifier {
     final c = clip;
     if (p.repeat) {
       p.bonus++;
-    } else {
+    } else if (c.first == scheduled.first) {
       p.finished.add(p.cursor);
+    } else if (!c.review && c.round == plan.rounds.length - 1) {
+      for (var i = c.first; i <= c.last; i++) {
+        p.partial.add(i);
+      }
     }
     // Phrase drills count as rounds, but do not complete the parent sentence.
     if (c.phrase == null) {
@@ -327,7 +357,7 @@ class Training extends ChangeNotifier {
 
   void _advance() {
     if (p.repeat && !p.finished.contains(p.cursor)) {
-      _move(p.cursor, Phase.ready, 0);
+      _move(p.cursor, Phase.ready, 0, startLine: p.startLine);
       return;
     }
     if (p.cursor + 1 == clips.length) {
@@ -338,9 +368,17 @@ class Training extends ChangeNotifier {
     _move(p.cursor + 1, gap ? Phase.gap : Phase.ready, gap ? plan.gap : 0);
   }
 
-  void _move(int index, Phase phase, int delay, {bool repeat = false}) {
+  void _move(
+    int index,
+    Phase phase,
+    int delay, {
+    bool repeat = false,
+    int? startLine,
+  }) {
     _cancel();
     p.cursor = index;
+    p.startLine = startLine;
+    _clip = _activeClip();
     p.offset = 0;
     p.repeat = repeat;
     p.assisted = false;
@@ -360,12 +398,23 @@ class Training extends ChangeNotifier {
     _update();
   }
 
+  bool get continuous => scheduled.first != scheduled.last;
+
   void next() {
-    final i = clips.indexWhere(
-      (c) => c.first != clip.first && !c.review,
-      p.cursor + 1,
-    );
-    if (i < 0) {
+    if (continuous && sentence < scheduled.last) {
+      _move(p.cursor, Phase.ready, plan.ready, startLine: sentence + 1);
+      return;
+    }
+    // Leaving a demonstration or review should not skip the first drill.
+    final i = continuous || scheduled.review
+        ? p.cursor + 1
+        : clips.indexWhere(
+            (c) =>
+                !c.review &&
+                (c.first != scheduled.first || c.cycle != scheduled.cycle),
+            p.cursor + 1,
+          );
+    if (i < 0 || i >= clips.length) {
       _end();
     } else {
       _move(i, Phase.ready, plan.ready);
@@ -373,18 +422,26 @@ class Training extends ChangeNotifier {
   }
 
   void restart({bool previous = false}) {
-    int i = p.cursor;
-    while (i > 0 && clips[i - 1].first == clips[i].first) {
-      i--;
+    if (continuous) {
+      final line = max(scheduled.first, sentence - (previous ? 1 : 0));
+      _move(p.cursor, Phase.ready, plan.ready, startLine: line);
+      return;
     }
+    int beginning(int i) {
+      final target = clips[i];
+      while (i > 0 &&
+          !clips[i - 1].review &&
+          clips[i - 1].first == target.first &&
+          clips[i - 1].cycle == target.cycle) {
+        i--;
+      }
+      return i;
+    }
+
+    var i = beginning(p.cursor);
     if (previous && i > 0) {
-      i--;
-      while (i > 0 && clips[i].review) {
-        i--;
-      }
-      while (i > 0 && clips[i - 1].first == clips[i].first) {
-        i--;
-      }
+      final before = clips.lastIndexWhere((c) => !c.review, i - 1);
+      if (before >= 0) i = beginning(before);
     }
     _move(i, Phase.ready, plan.ready);
   }
@@ -394,7 +451,7 @@ class Training extends ChangeNotifier {
     if (++r.extra >= 2 && !r.mastered) r.hard = true;
     // An unfinished round is replayed as an extra before the scheduled round.
 
-    _move(p.cursor, Phase.ready, 0, repeat: true);
+    _move(p.cursor, Phase.ready, 0, repeat: true, startLine: p.startLine);
   }
 
   void master() {

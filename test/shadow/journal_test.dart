@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:srt_player/features/shadow/journal.dart';
@@ -41,6 +42,15 @@ void main() {
       expect(book.hard, isEmpty);
       await book.restore(backup);
       expect(book.hard, {0});
+      for (final field in ['startLine', 'remaining', 'offset']) {
+        final corrupted = jsonDecode(backup);
+        corrupted['saved']['progress'][field] = 999999;
+        await expectLater(
+          book.restore(jsonEncode(corrupted)),
+          throwsFormatException,
+        );
+        expect(book.export(), backup);
+      }
       await book.switchStudent('默认学生');
       expect(book.saved!['progress']['cursor'], 2);
       await expectLater(
