@@ -1,0 +1,205 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:srt_player/models/audio_file.dart';
+import 'package:srt_player/models/sentence.dart';
+import 'package:srt_player/models/play_progress.dart';
+import 'package:srt_player/core/storage/audio_file_repository.dart';
+import 'package:srt_player/core/storage/sentence_repository.dart';
+import 'package:srt_player/core/storage/speed_setting_repository.dart';
+import 'package:srt_player/core/storage/play_progress_repository.dart';
+import 'package:srt_player/core/audio/audio_player_service.dart';
+import 'package:srt_player/providers/app_providers.dart';
+import 'package:srt_player/features/player/domain/player_notifier.dart';
+import 'package:srt_player/features/player/domain/player_state.dart';
+import 'package:srt_player/features/player/presentation/player_screen.dart';
+
+class Sound extends Fake implements AudioPlayerService {
+  final pos = StreamController<Duration>.broadcast(sync: true);
+  final playing = StreamController<bool>.broadcast(sync: true);
+  final starts = <int>[];
+  @override
+  Duration position = Duration.zero;
+  final completed = StreamController<void>.broadcast(sync: true);
+  @override
+  Stream<void> get playerCompleteStream => completed.stream;
+  @override
+  Stream<Duration> get positionStream => pos.stream;
+  @override
+  Stream<bool> get playingStream => playing.stream;
+  @override
+  Future<void> setUrl(String uri) async {}
+  @override
+  Future<void> setSpeed(double speed) async {}
+  @override
+  Future<void> playSegment(int startMs, int endMs, {int? fromMs}) async {
+    position = Duration(milliseconds: fromMs ?? startMs);
+    starts.add(fromMs ?? startMs);
+    playing.add(true);
+  }
+
+  @override
+  Future<void> pause() async {
+    playing.add(false);
+  }
+
+  @override
+  Future<void> seekTo(int ms) async {
+    emitPosition(ms);
+  }
+
+  @override
+  Future<void> dispose() async {}
+  void emitPosition(int ms) {
+    position = Duration(milliseconds: ms);
+    pos.add(position);
+  }
+}
+
+class Files extends Fake implements AudioFileRepository {
+  @override
+  Future<List<AudioFile>> getAll() async => [];
+
+  @override
+  Future<AudioFile?> getById(int id) async => AudioFile(
+    id: id,
+    fileName: 'file$id',
+    audioUri: '/a',
+    createdAt: DateTime.now(),
+  );
+}
+
+class Lines extends Fake implements SentenceRepository {
+  final marked = <int>[];
+  Completer<void>? gate;
+  int? end;
+  MarkStatus mark = MarkStatus.none;
+  @override
+  Future<List<Sentence>> getByAudioFileId(int id) async => List.generate(
+    100,
+    (i) => Sentence(
+      id: 100 * id + i,
+      index: i + 1,
+      audioFileId: id,
+      startTimeMs: i * 2000,
+      endTimeMs: end ?? (i * 2000 + 1000),
+      text: 'line$i',
+      markStatus: mark,
+    ),
+  );
+  @override
+  Future<void> markCompleted(int id) async {
+    marked.add(id);
+    if (gate != null) await gate!.future;
+  }
+
+  @override
+  Future<void> updateMarkStatus(int id, MarkStatus m) async {
+    mark = m;
+  }
+}
+
+class Speeds extends Fake implements SpeedSettingRepository {
+  @override
+  Future<double> getSpeed(int id) async => 1.0;
+}
+
+class Prog extends Fake implements PlayProgressRepository {
+  PlayProgress? last;
+  @override
+  Future<PlayProgress?> getByAudioFileId(int id) async =>
+      last?.audioFileId == id ? last : null;
+  @override
+  Future<void> upsert(int id, int idx, int pos) async {
+    last = PlayProgress(audioFileId: id, sentenceIdx: idx, positionMs: pos);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late ProviderContainer c;
+  late Sound sound;
+  late Prog progress;
+  late Lines lines;
+  PlayerState getState() => c.read(playerProvider).requireValue;
+  PlayerNotifier n() => c.read(playerProvider.notifier);
+  Future<void> load() async {
+    await c.read(playerProvider.future);
+    await n().loadFile(1);
+  }
+
+  Future<void> page(WidgetTester t) async {
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: const MaterialApp(home: PlayerScreen(audioFileId: 1)),
+      ),
+    );
+    await t.pumpAndSettle();
+  }
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    sound = Sound();
+    progress = Prog();
+    lines = Lines();
+    c = ProviderContainer(
+      overrides: [
+        audioPlayerServiceProvider.overrideWithValue(sound),
+        audioFileRepositoryProvider.overrideWithValue(Files()),
+        playProgressRepositoryProvider.overrideWithValue(progress),
+        sentenceRepositoryProvider.overrideWithValue(lines),
+        speedSettingRepositoryProvider.overrideWithValue(Speeds()),
+      ],
+    );
+  });
+  tearDown(() {
+    c.dispose();
+  });
+  test('B05 manual selection wins over pending completion', () async {
+    await load();
+    lines.gate = Completer();
+    await n().playSentence(0);
+    sound.completed.add(null);
+    await n().playSentence(4);
+    expect(getState().currentSentenceIndex, 4);
+    lines.gate!.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(getState().currentSentenceIndex, 4);
+    expect(lines.marked, [100]);
+    expect(sound.starts.last, 8000);
+  });
+  test('B06 switching files cancels old subscriptions', () async {
+    await load();
+    await n().playSentence(0);
+    await n().loadFile(2);
+    expect(getState().status, PlayerPlaybackStatus.idle);
+    sound.emitPosition(1000);
+    await Future<void>.delayed(Duration.zero);
+    expect(lines.marked, isEmpty);
+    expect(sound.starts, [0]);
+    expect(sound.pos.hasListener, isFalse);
+  });
+  test(
+    'natural completion advances, manual loop repeats, disabling continuous stops',
+    () async {
+      await load();
+      await n().playSentence(0);
+      sound.completed.add(null);
+      await Future<void>.delayed(Duration.zero);
+      expect(sound.starts, [0, 2000]);
+      n().toggleLooping();
+      sound.completed.add(null);
+      await Future<void>.delayed(Duration.zero);
+      expect(sound.starts, [0, 2000, 2000]);
+      n().toggleLooping();
+      n().toggleContinuousPlay();
+      sound.completed.add(null);
+      await Future<void>.delayed(Duration.zero);
+      expect(getState().status, PlayerPlaybackStatus.idle);
+      expect(lines.marked, [100, 101]);
+    },
+  );
+}

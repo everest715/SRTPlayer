@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/audio/audio_player_service.dart';
@@ -11,213 +12,251 @@ final playerProvider = AsyncNotifierProvider<PlayerNotifier, PlayerState>(
 );
 
 class PlayerNotifier extends AsyncNotifier<PlayerState> {
-  AudioPlayerService? _audioService;
-  StreamSubscription? _positionSub;
-  StreamSubscription? _playingSub;
-  int? _currentEndMs;
-  bool _transitioning = false;
-
+  late AudioPlayerService _audio;
+  final _subs = <StreamSubscription>[];
+  int _generation = 0;
+  Future<void> _tail = Future.value();
+  bool _disposed = false;
   @override
   Future<PlayerState> build() async {
+    _audio = ref.read(audioPlayerServiceProvider);
     ref.onDispose(() {
-      _positionSub?.cancel();
-      _playingSub?.cancel();
-      _audioService?.dispose();
+      _disposed = true;
+      _generation++;
+      _detach();
     });
     return const PlayerState(audioFileId: -1);
   }
 
-  Future<void> loadFile(int audioFileId) async {
+  void _detach() {
+    for (final sub in _subs) {
+      unawaited(sub.cancel());
+    }
+    _subs.clear();
+  }
+
+  // Serialize native commands, discarding work superseded by another selection.
+  Future<void> _command(int id, Future<void> Function() action) {
+    _tail = _tail.then((_) async {
+      if (id != _generation) return;
+      try {
+        await action();
+      } catch (e, st) {
+        if (id == _generation) {
+          _detach();
+          state = AsyncError(e, st);
+        }
+      }
+    });
+    return _tail;
+  }
+
+  Future<void> loadFile(int audioFileId) {
+    final id = ++_generation;
+    _detach();
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
-      final audioRepo = ref.read(audioFileRepositoryProvider);
-      final sentenceRepo = ref.read(sentenceRepositoryProvider);
-      final speedRepo = ref.read(speedSettingRepositoryProvider);
-      final progressRepo = ref.read(playProgressRepositoryProvider);
-
-      final audioFile = await audioRepo.getById(audioFileId);
-      if (audioFile == null) throw Exception('音频文件不存在');
-
-      final sentences = await sentenceRepo.getByAudioFileId(audioFileId);
-      if (sentences.isEmpty) throw Exception('没有字幕数据');
-
-      final savedSpeed = await speedRepo.getSpeed(audioFileId);
-      final progress = await progressRepo.getByAudioFileId(audioFileId);
-      final startIdx = progress?.sentenceIdx ?? 0;
-
-      _audioService = ref.read(audioPlayerServiceProvider);
-      await _audioService!.setUrl(audioFile.audioUri);
-      await _audioService!.setSpeed(savedSpeed);
-
-      _listenToAudioEvents();
-
-      return PlayerState(
-        audioFileId: audioFileId,
-        fileName: audioFile.fileName,
-        sentences: sentences,
-        currentSentenceIndex: startIdx,
-        speed: savedSpeed,
-        continuousPlay: await SharedPreferences.getInstance().then((p) => p.getBool('continuous_play') ?? true),
+    return _command(id, () async {
+      await _audio.pause();
+      if (id != _generation) return;
+      final file = await ref
+          .read(audioFileRepositoryProvider)
+          .getById(audioFileId);
+      if (file == null) throw Exception('音频文件不存在');
+      final lines = await ref
+          .read(sentenceRepositoryProvider)
+          .getByAudioFileId(audioFileId);
+      if (lines.isEmpty) throw Exception('没有字幕数据');
+      final speed = await ref
+          .read(speedSettingRepositoryProvider)
+          .getSpeed(audioFileId);
+      final progress = await ref
+          .read(playProgressRepositoryProvider)
+          .getByAudioFileId(audioFileId);
+      final idx = (progress?.sentenceIdx ?? 0).clamp(0, lines.length - 1);
+      final prefs = await SharedPreferences.getInstance();
+      if (id != _generation) return;
+      await _audio.setUrl(file.audioUri);
+      await _audio.setSpeed(speed);
+      if (id != _generation) return;
+      state = AsyncData(
+        PlayerState(
+          audioFileId: audioFileId,
+          fileName: file.fileName,
+          sentences: lines,
+          currentSentenceIndex: idx,
+          speed: speed,
+          continuousPlay: prefs.getBool('continuous_play') ?? true,
+        ),
       );
     });
   }
 
-  void _listenToAudioEvents() {
-    _playingSub = _audioService!.playingStream.listen((isPlaying) {
-      if (_transitioning) return;
-      final current = state.value;
-      if (current == null) return;
+  void _listen(int id, Sentence line) {
+    _subs.add(
+      _audio.positionStream.listen((p) {
+        if (id != _generation) return;
+        final ms = p.inMilliseconds;
+        if (ms >= line.startTimeMs && ms <= line.endTimeMs) {
+          state = AsyncData(state.requireValue.copyWith(positionMs: ms));
+        }
+      }),
+    );
+    _subs.add(
+      _audio.playerCompleteStream.listen((_) {
+        if (id == _generation) _complete();
+      }),
+    );
+    _subs.add(
+      _audio.playingStream.listen((playing) {
+        if (!playing && id == _generation) pause();
+      }),
+    );
+  }
 
-      if (isPlaying && current.status == PlayerPlaybackStatus.paused) {
-        state = AsyncData(current.copyWith(
-          status: current.looping ? PlayerPlaybackStatus.looping : PlayerPlaybackStatus.playing,
-        ));
-      } else if (!isPlaying && (current.status == PlayerPlaybackStatus.playing || current.status == PlayerPlaybackStatus.looping)) {
-        state = AsyncData(current.copyWith(status: PlayerPlaybackStatus.paused));
-      }
-    });
-
-    _positionSub = _audioService!.positionStream.listen((pos) {
-      final current = state.value;
-      if (current == null || _currentEndMs == null || _transitioning) return;
-
-      if (pos.inMilliseconds >= _currentEndMs! - 50) {
-        _currentEndMs = null;
-        state = AsyncData(current.copyWith(positionMs: pos.inMilliseconds));
-        _onSentenceComplete();
-        return;
-      }
-
-      state = AsyncData(current.copyWith(positionMs: pos.inMilliseconds));
+  Future<void> playSentence(int index, {int? fromMs}) async {
+    final s = state.valueOrNull;
+    if (s == null || index < 0 || index >= s.sentences.length) return;
+    final line = s.sentences[index];
+    if (line.endTimeMs <= line.startTimeMs) return;
+    final start =
+        fromMs != null && fromMs >= line.startTimeMs && fromMs < line.endTimeMs
+        ? fromMs
+        : line.startTimeMs;
+    final id = ++_generation;
+    _detach();
+    state = AsyncData(
+      s.copyWith(
+        currentSentenceIndex: index,
+        positionMs: start,
+        status: s.looping
+            ? PlayerPlaybackStatus.looping
+            : PlayerPlaybackStatus.playing,
+      ),
+    );
+    await _command(id, () async {
+      await _audio.playSegment(line.startTimeMs, line.endTimeMs, fromMs: start);
+      if (id != _generation) return;
+      _listen(id, line);
+      unawaited(saveProgress());
     });
   }
 
-  Future<void> playSentence(int index) async {
-    final current = state.value;
-    if (current == null || index < 0 || index >= current.sentences.length) return;
-
-    final sentence = current.sentences[index];
-    _currentEndMs = null;
-    _transitioning = true;
-
-    state = AsyncData(current.copyWith(
-      currentSentenceIndex: index,
-      status: current.looping ? PlayerPlaybackStatus.looping : PlayerPlaybackStatus.playing,
-      positionMs: sentence.startTimeMs,
-    ));
-
-    await _audioService!.playSegment(sentence.startTimeMs, sentence.endTimeMs);
-    _transitioning = false;
-    _currentEndMs = sentence.endTimeMs;
-
-    final afterPlay = state.value;
-    if (afterPlay != null && afterPlay.status != PlayerPlaybackStatus.playing && afterPlay.status != PlayerPlaybackStatus.looping) {
-      state = AsyncData(afterPlay.copyWith(
-        status: afterPlay.looping ? PlayerPlaybackStatus.looping : PlayerPlaybackStatus.playing,
-      ));
+  void _complete() {
+    final s = state.requireValue;
+    final line = s.currentSentence!;
+    final id = ++_generation;
+    _detach();
+    if (!line.completed) {
+      final lines = List<Sentence>.of(s.sentences);
+      lines[s.currentSentenceIndex] = line.copyWith(completed: true);
+      state = AsyncData(s.copyWith(sentences: lines));
+      unawaited(_markCompleted(s.audioFileId, line.id!));
     }
-
-    _saveProgress();
-  }
-
-  Future<void> _onSentenceComplete() async {
-    var current = state.value;
-    if (current == null) return;
-
-    // Mark current sentence as completed
-    final completedSentence = current.sentences[current.currentSentenceIndex];
-    final sentenceRepo = ref.read(sentenceRepositoryProvider);
-    await sentenceRepo.markCompleted(completedSentence.id!);
-
-    final updatedSentences = List<Sentence>.from(current.sentences);
-    updatedSentences[current.currentSentenceIndex] = completedSentence.copyWith(completed: true);
-    current = current.copyWith(sentences: updatedSentences);
-    state = AsyncData(current);
-
-    // Invalidate completion provider so home screen icon updates
-    ref.invalidate(audioCompletedProvider(current.audioFileId));
-
-    if (current.looping) {
-      await playSentence(current.currentSentenceIndex);
-    } else if (current.continuousPlay && current.currentSentenceIndex < current.sentences.length - 1) {
-      await playSentence(current.currentSentenceIndex + 1);
+    if (s.looping) {
+      playSentence(s.currentSentenceIndex);
+    } else if (s.continuousPlay &&
+        s.currentSentenceIndex + 1 < s.sentences.length) {
+      playSentence(s.currentSentenceIndex + 1);
     } else {
-      await _audioService?.pause();
-      state = AsyncData(current.copyWith(status: PlayerPlaybackStatus.idle));
+      state = AsyncData(
+        state.requireValue.copyWith(
+          status: PlayerPlaybackStatus.idle,
+          positionMs: line.startTimeMs,
+        ),
+      );
+      _command(id, _audio.pause);
+      unawaited(saveProgress());
     }
+  }
+
+  Future<void> _markCompleted(int file, int line) async {
+    try {
+      await ref.read(sentenceRepositoryProvider).markCompleted(line);
+      if (!_disposed) ref.invalidate(audioCompletedProvider(file));
+    } catch (e, st) {
+      if (!_disposed && state.valueOrNull?.audioFileId == file) {
+        state = AsyncData(
+          state.requireValue.copyWith(
+            sentences: [
+              for (final l in state.requireValue.sentences)
+                l.id == line ? l.copyWith(completed: false) : l,
+            ],
+          ),
+        );
+      }
+      debugPrint('保存完成状态失败 $e\n$st');
+    }
+  }
+
+  Future<void> pause() async {
+    final s = state.valueOrNull;
+    if (s == null || !s.isPlaying) return;
+    final pos = s.positionMs;
+    final id = ++_generation;
+    _detach();
+    state = AsyncData(
+      s.copyWith(status: PlayerPlaybackStatus.paused, positionMs: pos),
+    );
+    await _command(id, _audio.pause);
   }
 
   Future<void> togglePlayPause() async {
-    final current = state.value;
-    if (current == null) return;
-
-    if (current.status == PlayerPlaybackStatus.playing || current.status == PlayerPlaybackStatus.looping) {
-      await _audioService!.pause();
-      state = AsyncData(current.copyWith(status: PlayerPlaybackStatus.paused));
-    } else if (current.status == PlayerPlaybackStatus.paused) {
-      await _audioService!.play();
-      state = AsyncData(current.copyWith(
-        status: current.looping ? PlayerPlaybackStatus.looping : PlayerPlaybackStatus.playing,
-      ));
+    final s = state.valueOrNull;
+    if (s == null) return;
+    if (s.isPlaying) {
+      await pause();
     } else {
-      await playSentence(current.currentSentenceIndex);
+      await playSentence(s.currentSentenceIndex, fromMs: s.positionMs);
     }
   }
 
-  Future<void> nextSentence() async {
-    final current = state.value;
-    if (current == null) return;
-    final next = (current.currentSentenceIndex + 1).clamp(0, current.sentences.length - 1);
-    await playSentence(next);
-  }
-
-  Future<void> prevSentence() async {
-    final current = state.value;
-    if (current == null) return;
-    final prev = (current.currentSentenceIndex - 1).clamp(0, current.sentences.length - 1);
-    await playSentence(prev);
-  }
+  Future<void> nextSentence() =>
+      playSentence(state.requireValue.currentSentenceIndex + 1);
+  Future<void> prevSentence() =>
+      playSentence(state.requireValue.currentSentenceIndex - 1);
 
   void toggleLooping() {
-    final current = state.value;
-    if (current == null) return;
-    final newLooping = !current.looping;
-    _audioService?.toggleLooping();
-    state = AsyncData(current.copyWith(
-      looping: newLooping,
-      status: newLooping ? PlayerPlaybackStatus.looping : PlayerPlaybackStatus.playing,
-    ));
+    final s = state.requireValue;
+    final loop = !s.looping;
+    state = AsyncData(
+      s.copyWith(
+        looping: loop,
+        status: !s.isPlaying
+            ? s.status
+            : loop
+            ? PlayerPlaybackStatus.looping
+            : PlayerPlaybackStatus.playing,
+      ),
+    );
   }
 
   void toggleContinuousPlay() {
-    final current = state.value;
-    if (current == null) return;
-    final newValue = !current.continuousPlay;
-    state = AsyncData(current.copyWith(continuousPlay: newValue));
-    ref.read(continuousPlayProvider.notifier).set(newValue);
+    final s = state.requireValue;
+    state = AsyncData(s.copyWith(continuousPlay: !s.continuousPlay));
+    ref.read(continuousPlayProvider.notifier).set(!s.continuousPlay);
   }
 
   Future<void> setSpeed(double speed) async {
-    final current = state.value;
-    if (current == null) return;
-    await _audioService!.setSpeed(speed);
-    final speedRepo = ref.read(speedSettingRepositoryProvider);
-    await speedRepo.setSpeed(current.audioFileId, speed);
-    state = AsyncData(current.copyWith(speed: speed));
+    final s = state.requireValue;
+    state = AsyncData(s.copyWith(speed: speed));
+    await _audio.setSpeed(speed);
+    await ref
+        .read(speedSettingRepositoryProvider)
+        .setSpeed(s.audioFileId, speed);
   }
 
-  Future<void> seekTo(int ms) async {
-    await _audioService!.seekTo(ms);
-  }
+  Future<void> seekTo(int ms) => _audio.seekTo(ms);
 
-  void _saveProgress() {
-    final current = state.value;
-    if (current == null) return;
-    final progressRepo = ref.read(playProgressRepositoryProvider);
-    progressRepo.upsert(
-      current.audioFileId,
-      current.currentSentenceIndex,
-      current.positionMs,
-    );
+  Future<void> saveProgress() async {
+    if (_disposed) return;
+    final s = state.valueOrNull;
+    if (s == null || s.currentSentence == null) return;
+    try {
+      await ref
+          .read(playProgressRepositoryProvider)
+          .upsert(s.audioFileId, s.currentSentenceIndex, s.positionMs);
+    } catch (e) {
+      debugPrint('保存进度失败 $e');
+    }
   }
 }

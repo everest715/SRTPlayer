@@ -25,8 +25,13 @@ class PlayerState {
     this.positionMs = 0,
   });
 
+  bool get isPlaying =>
+      status == PlayerPlaybackStatus.playing ||
+      status == PlayerPlaybackStatus.looping;
   Sentence? get currentSentence {
-    if (sentences.isEmpty || currentSentenceIndex >= sentences.length) return null;
+    if (sentences.isEmpty || currentSentenceIndex >= sentences.length) {
+      return null;
+    }
     return sentences[currentSentenceIndex];
   }
 
