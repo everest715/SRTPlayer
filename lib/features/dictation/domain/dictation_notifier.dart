@@ -6,7 +6,11 @@ class DiffResult {
   final String userInput;
   final List<Diff> diffs;
 
-  DiffResult({required this.original, required this.userInput, required this.diffs});
+  DiffResult({
+    required this.original,
+    required this.userInput,
+    required this.diffs,
+  });
 }
 
 class DictationState {
@@ -22,7 +26,12 @@ class DictationState {
     this.submitted = false,
   });
 
-  DictationState copyWith({String? originalText, String? userInput, DiffResult? diffResult, bool? submitted}) {
+  DictationState copyWith({
+    String? originalText,
+    String? userInput,
+    DiffResult? diffResult,
+    bool? submitted,
+  }) {
     return DictationState(
       originalText: originalText ?? this.originalText,
       userInput: userInput ?? this.userInput,
@@ -41,7 +50,7 @@ class DictationNotifier extends Notifier<DictationState> {
   DictationState build() => const DictationState();
 
   void setOriginalText(String text) {
-    state = state.copyWith(originalText: text, submitted: false, diffResult: null);
+    state = DictationState(originalText: text);
   }
 
   void updateUserInput(String input) {
@@ -62,6 +71,6 @@ class DictationNotifier extends Notifier<DictationState> {
   }
 
   void reset() {
-    state = const DictationState();
+    state = DictationState(originalText: state.originalText);
   }
 }

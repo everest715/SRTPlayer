@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import '../../../models/sentence.dart';
+import 'package:go_router/go_router.dart';
 import '../domain/player_notifier.dart';
 import 'sentence_card.dart';
 import 'control_bar.dart';
@@ -160,11 +161,22 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     int index,
   ) async {
     if (line.id == null) return;
-    await showModalBottomSheet<bool>(
+    final dictate = await showModalBottomSheet<bool>(
       context: context,
       builder: (_) =>
           MarkBottomSheet(sentenceId: line.id!, initial: line.markStatus),
     );
+    if (dictate == true && context.mounted) {
+      _notifier.dictating = true;
+      try {
+        await _notifier.playSentence(index);
+        if (context.mounted) {
+          await context.push('/player/${widget.audioFileId}/dictation');
+        }
+      } finally {
+        _notifier.dictating = false;
+      }
+    }
   }
 }
 

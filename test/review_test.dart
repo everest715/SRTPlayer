@@ -18,6 +18,7 @@ import 'package:srt_player/providers/app_providers.dart';
 import 'package:srt_player/features/player/domain/player_notifier.dart';
 import 'package:srt_player/features/player/domain/player_state.dart';
 import 'package:srt_player/features/player/presentation/player_screen.dart';
+import 'package:srt_player/features/dictation/domain/dictation_notifier.dart';
 import 'package:srt_player/features/favorites/domain/favorites_notifier.dart';
 
 class Sound extends Fake implements AudioPlayerService {
@@ -232,6 +233,17 @@ void main() {
     expect(lines.mark, MarkStatus.focus);
     expect(getState().currentSentence!.markStatus, MarkStatus.focus);
   });
+  test('B10 dictation reset and switch', () {
+    final d = c.read(dictationProvider.notifier);
+    d.setOriginalText('abc');
+    d.updateUserInput('ab');
+    d.submit();
+    d.setOriginalText('next');
+    expect(c.read(dictationProvider).userInput, isEmpty);
+    expect(c.read(dictationProvider).diffResult, isNull);
+    d.reset();
+    expect(c.read(dictationProvider).originalText, 'next');
+  });
   testWidgets('B07 invalid duration renders safely', (t) async {
     lines.end = 0;
     await page(t);
@@ -272,6 +284,15 @@ void main() {
       expect(sound.starts.last, 2730);
     },
   );
+  test('dictation waits for manual advance', () async {
+    await load();
+    n().dictating = true;
+    await n().playSentence(1);
+    sound.completed.add(null);
+    await Future<void>.delayed(Duration.zero);
+    expect(getState().status, PlayerPlaybackStatus.idle);
+    expect(sound.starts, [2000]);
+  });
   test('B08 concurrent inserts and empty file', () async {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;

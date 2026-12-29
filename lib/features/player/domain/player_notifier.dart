@@ -18,6 +18,7 @@ class PlayerNotifier extends AsyncNotifier<PlayerState> {
   int _generation = 0;
   Future<void> _tail = Future.value();
   bool _disposed = false;
+  bool dictating = false;
   int? _activeClip;
   void leavePlayer(int file) {
     scheduleMicrotask(() {
@@ -78,6 +79,7 @@ class PlayerNotifier extends AsyncNotifier<PlayerState> {
     final saved = saveProgress();
     final id = ++_generation;
     _detach();
+    dictating = false;
     state = const AsyncLoading();
     return _command(id, () async {
       await _audio.pause();
@@ -185,7 +187,8 @@ class PlayerNotifier extends AsyncNotifier<PlayerState> {
     }
     if (s.looping) {
       playSentence(s.currentSentenceIndex);
-    } else if (s.continuousPlay &&
+    } else if (!dictating &&
+        s.continuousPlay &&
         s.currentSentenceIndex + 1 < s.sentences.length) {
       playSentence(s.currentSentenceIndex + 1);
     } else {

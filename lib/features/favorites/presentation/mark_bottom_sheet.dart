@@ -71,6 +71,11 @@ class MarkBottomSheet extends ConsumerWidget {
               },
             ),
             const SizedBox(height: 8),
+            ListTile(
+              title: const Text('听写本句'),
+              leading: const Icon(Icons.edit),
+              onTap: () => Navigator.pop(context, true),
+            ),
           ],
         ),
       ),

@@ -22,16 +22,32 @@ class _DictationScreenState extends ConsumerState<DictationScreen> {
   @override
   void initState() {
     super.initState();
-    _syncOriginalText();
+    ref.listenManual(
+      playerProvider.select((p) => p.valueOrNull?.currentSentence?.id),
+      (_, id) {
+        _inputController.clear();
+        ref
+            .read(dictationProvider.notifier)
+            .setOriginalText(
+              ref.read(playerProvider).valueOrNull?.currentSentence?.text ?? '',
+            );
+      },
+    );
+    Future.microtask(() {
+      if (mounted) {
+        ref
+            .read(dictationProvider.notifier)
+            .setOriginalText(
+              ref.read(playerProvider).valueOrNull?.currentSentence?.text ?? '',
+            );
+      }
+    });
   }
 
-  void _syncOriginalText() {
-    final playerState = ref.read(playerProvider).value;
-    if (playerState?.currentSentence != null) {
-      ref.read(dictationProvider.notifier).setOriginalText(
-        playerState!.currentSentence!.text,
-      );
-    }
+  @override
+  void dispose() {
+    _inputController.dispose();
+    super.dispose();
   }
 
   @override
@@ -64,11 +80,11 @@ class _DictationScreenState extends ConsumerState<DictationScreen> {
                   icon: const Icon(Icons.skip_previous),
                   onPressed: () {
                     ref.read(playerProvider.notifier).prevSentence();
-                    _syncOriginalText();
                   },
                 ),
                 FloatingActionButton.small(
-                  onPressed: () => ref.read(playerProvider.notifier).togglePlayPause(),
+                  onPressed: () =>
+                      ref.read(playerProvider.notifier).togglePlayPause(),
                   child: Icon(
                     playerState?.status == PlayerPlaybackStatus.playing ||
                             playerState?.status == PlayerPlaybackStatus.looping
@@ -80,7 +96,6 @@ class _DictationScreenState extends ConsumerState<DictationScreen> {
                   icon: const Icon(Icons.skip_next),
                   onPressed: () {
                     ref.read(playerProvider.notifier).nextSentence();
-                    _syncOriginalText();
                   },
                 ),
               ],
@@ -96,7 +111,8 @@ class _DictationScreenState extends ConsumerState<DictationScreen> {
                   hintText: '在此输入听写内容...',
                   border: OutlineInputBorder(),
                 ),
-                onChanged: (v) => ref.read(dictationProvider.notifier).updateUserInput(v),
+                onChanged: (v) =>
+                    ref.read(dictationProvider.notifier).updateUserInput(v),
               ),
             ),
             const SizedBox(height: 16),
@@ -133,16 +149,34 @@ class _DiffResultView extends StatelessWidget {
           Text('对照结果', style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: 8),
           Wrap(
-            children: diffs.map((diff) {
-              switch (diff.operation) {
-                case DIFF_EQUAL:
-                  return Text(diff.text, style: const TextStyle(color: Colors.green));
-                case DIFF_DELETE:
-                  return Text(diff.text, style: const TextStyle(color: Colors.red, decoration: TextDecoration.lineThrough));
-                case DIFF_INSERT:
-                  return Text(diff.text, style: const TextStyle(color: Colors.blue, decoration: TextDecoration.underline));
-              }
-            }).whereType<Text>().toList(),
+            children: diffs
+                .map((diff) {
+                  switch (diff.operation) {
+                    case DIFF_EQUAL:
+                      return Text(
+                        diff.text,
+                        style: const TextStyle(color: Colors.green),
+                      );
+                    case DIFF_DELETE:
+                      return Text(
+                        diff.text,
+                        style: const TextStyle(
+                          color: Colors.red,
+                          decoration: TextDecoration.lineThrough,
+                        ),
+                      );
+                    case DIFF_INSERT:
+                      return Text(
+                        diff.text,
+                        style: const TextStyle(
+                          color: Colors.blue,
+                          decoration: TextDecoration.underline,
+                        ),
+                      );
+                  }
+                })
+                .whereType<Text>()
+                .toList(),
           ),
         ],
       ),
