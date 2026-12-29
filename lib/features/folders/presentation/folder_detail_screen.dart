@@ -18,12 +18,12 @@ class _FolderDetailScreenState extends ConsumerState<FolderDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final folderAsync = ref.watch(folderListProvider);
-    final folder = folderAsync.value?.where((f) => f.id == widget.folderId).firstOrNull;
+    final folder = folderAsync.value
+        ?.where((f) => f.id == widget.folderId)
+        .firstOrNull;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(folder?.name ?? '文件夹'),
-      ),
+      appBar: AppBar(title: Text(folder?.name ?? '文件夹')),
       body: _FolderAudioList(folderId: widget.folderId),
     );
   }
@@ -46,7 +46,11 @@ class _FolderAudioListState extends ConsumerState<_FolderAudioList> {
     super.initState();
     _folderAudioProvider = FutureProvider<List<AudioFile>>((ref) {
       final repo = ref.read(audioFileRepositoryProvider);
-      return repo.getByFolderId(widget.folderId).then((list) => list..sort((a, b) => a.fileName.compareTo(b.fileName)));
+      return repo
+          .getByFolderId(widget.folderId)
+          .then(
+            (list) => list..sort((a, b) => a.fileName.compareTo(b.fileName)),
+          );
     });
   }
 
@@ -70,6 +74,7 @@ class _FolderAudioListState extends ConsumerState<_FolderAudioList> {
               onTap: () => context.push('/player/${file.id}'),
               onRemoved: () {
                 ref.invalidate(_folderAudioProvider);
+                ref.invalidate(folderAudioCountProvider(widget.folderId));
                 ref.invalidate(audioFileListProvider);
               },
             );
@@ -85,7 +90,11 @@ class _FolderAudioListTile extends ConsumerWidget {
   final VoidCallback onTap;
   final VoidCallback onRemoved;
 
-  const _FolderAudioListTile({required this.file, required this.onTap, required this.onRemoved});
+  const _FolderAudioListTile({
+    required this.file,
+    required this.onTap,
+    required this.onRemoved,
+  });
 
   Future<bool> _confirmRemove(BuildContext context, WidgetRef ref) async {
     final confirmed = await showDialog<bool>(
@@ -94,13 +103,21 @@ class _FolderAudioListTile extends ConsumerWidget {
         title: const Text('移出文件夹'),
         content: Text('将「${file.fileName}」移出此文件夹？\n音频不会被删除，会回到根目录。'),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('移出')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('移出'),
+          ),
         ],
       ),
     );
     if (confirmed == true) {
-      await ref.read(audioFileRepositoryProvider).updateFolderId(file.id!, null);
+      await ref
+          .read(audioFileRepositoryProvider)
+          .updateFolderId(file.id!, null);
       onRemoved();
       return true;
     }
@@ -128,20 +145,27 @@ class _FolderAudioListTile extends ConsumerWidget {
           file.status == 'offline'
               ? Icons.cloud_off
               : isCompleted
-                  ? Icons.check_circle
-                  : Icons.audiotrack,
+              ? Icons.check_circle
+              : Icons.audiotrack,
           color: file.status == 'offline'
               ? Colors.grey
               : isCompleted
-                  ? Colors.green
-                  : null,
+              ? Colors.green
+              : null,
         ),
         title: Text(file.fileName),
         subtitle: file.lastPlayedAt != null
-            ? Text('上次：${file.lastPlayedAt!.month}/${file.lastPlayedAt!.day} ${file.lastPlayedAt!.hour}:${file.lastPlayedAt!.minute.toString().padLeft(2, '0')}')
+            ? Text(
+                '上次：${file.lastPlayedAt!.month}/${file.lastPlayedAt!.day} ${file.lastPlayedAt!.hour}:${file.lastPlayedAt!.minute.toString().padLeft(2, '0')}',
+              )
             : null,
         trailing: file.durationMs != null
-            ? Text(formatDuration(file.durationMs), style: TextStyle(color: Theme.of(context).textTheme.bodySmall?.color))
+            ? Text(
+                formatDuration(file.durationMs),
+                style: TextStyle(
+                  color: Theme.of(context).textTheme.bodySmall?.color,
+                ),
+              )
             : null,
         onTap: file.status == 'offline' ? null : onTap,
       ),
