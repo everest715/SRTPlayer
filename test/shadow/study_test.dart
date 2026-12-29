@@ -154,4 +154,31 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox());
   });
+  test(
+    'resume mid-sentence after completed items drop out, keeping hard drills separate',
+    () async {
+      final a = books.first;
+      final plan = Plan.presets()[1];
+      final all = StudyBatch(a, {0, 1, 2}, '新句', plan);
+      final p = Progress()
+        ..cursor = 6
+        ..phase = Phase.audio
+        ..offset = 300
+        ..elapsed = 2300;
+      p.finished.addAll([0, 1, 2, 3, 4, 5]);
+      all.checkpoint(p);
+      final hard = StudyBatch(a, {2}, '难句', plan);
+      hard.checkpoint(Progress()..elapsed = 50);
+      await a.write();
+      a.load();
+      final remaining = StudyBatch(a, {1, 2}, '新句', plan);
+      final restored = remaining.resume();
+      expect(restored.cursor, 2);
+      expect(restored.offset, 300);
+      expect(restored.finished, {0, 1});
+      remaining.checkpoint(restored..elapsed += 150);
+      expect(a.historyMs, 2500);
+      expect(hard.resume().elapsed, 50);
+    },
+  );
 }

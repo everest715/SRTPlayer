@@ -37,27 +37,71 @@ class StudyBatch {
   final String title;
   final Plan plan;
   StudyBatch(this.book, this.indices, this.title, this.plan);
-  List<Clip> get clips =>
-      schedule(book.lines, plan, duration: book.file.durationMs, only: indices);
-  String get signature => jsonEncode([title, indices.toList()..sort(), plan]);
+  late final List<Clip> clips = schedule(
+    book.lines,
+    plan,
+    duration: book.file.durationMs,
+    only: indices,
+  );
+  late final String signature = jsonEncode([
+    title,
+    indices.toList()..sort(),
+    plan,
+  ]);
+  Map? get _saved => book.queue?[title] as Map?;
   Progress resume() {
-    final saved = book.queue;
-    if (saved != null && saved['signature'] == signature) {
-      final progress = Progress.parse(saved['progress']);
-      if (progress.phase != Phase.done) return progress;
+    final saved = _saved;
+    if (saved == null) return Progress();
+    final progress = Progress.parse(saved['progress']);
+    if (progress.phase == Phase.done) return Progress();
+    if (saved['signature'] == signature && progress.cursor < clips.length) {
+      return progress;
     }
-    return Progress();
+
+    // Finished sentences disappear from tomorrow's or today's remaining list.
+    // Only remap a checkpoint if the current sentence still starts the batch.
+    if (saved['plan'] != jsonEncode(plan) ||
+        saved['line'] != clips.first.first) {
+      return Progress();
+    }
+    final round = saved['round'] as int;
+    if (round < 0 || round >= clips.length || clips[round].round != round) {
+      return Progress();
+    }
+    final removed = progress.cursor - round;
+    if (removed < 0) return Progress();
+    final retained = progress.finished
+        .where((i) => i >= removed && i <= progress.cursor)
+        .map((i) => i - removed)
+        .toList();
+    progress.finished
+      ..clear()
+      ..addAll(retained);
+    progress.cursor = round;
+    // The elapsed time of the old selection is already in historyMs.
+    progress.elapsed = 0;
+    return progress;
   }
 
   void checkpoint(Progress p) {
-    final saved = book.queue;
+    final saved = _saved;
     final prior = saved?['signature'] == signature
         ? saved!['progress']['elapsed'] as int
         : 0;
     book.historyMs += (p.elapsed - prior).clamp(0, p.elapsed);
-    book.queue = p.phase == Phase.done
-        ? null
-        : {'signature': signature, 'progress': p.toJson()};
+    if (p.phase == Phase.done) {
+      book.queue?.remove(title);
+      if (book.queue?.isEmpty == true) book.queue = null;
+      return;
+    }
+    final clip = clips[p.cursor];
+    (book.queue ??= {})[title] = {
+      'signature': signature,
+      'progress': p.toJson(),
+      'line': clip.first,
+      'round': clip.round,
+      'plan': jsonEncode(plan),
+    };
   }
 }
 

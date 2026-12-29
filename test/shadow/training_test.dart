@@ -620,4 +620,43 @@ void main() {
       task.dispose();
     },
   );
+  test(
+    'queued reviews advance only at the end of a complete practice plan',
+    () async {
+      final prior = Record()..practicedOn(calendarDay(DateTime.now()) - 1);
+      final plan = Plan(
+        '复习',
+        [const Round(Practice.shadow, .9), const Round(Practice.shadow, 1)],
+        ready: 0,
+        tail: 0,
+      );
+      final task = Training(
+        e,
+        lines,
+        plan,
+        schedule(lines, plan),
+        {0: prior},
+        Progress(),
+        () {},
+        requireRounds: true,
+      );
+      task.resume();
+      await tick();
+      e.end.add(null);
+      await tick();
+      expect(prior.reviews, 0);
+      task.again();
+      await tick();
+      e.end.add(null);
+      await tick();
+      expect(prior.reviews, 0);
+      e.end.add(null);
+      await tick();
+      expect(prior.reviews, 1);
+      task.next();
+      expect(task.records[1]?.firstDay, isNull);
+      await task.close();
+      task.dispose();
+    },
+  );
 }
