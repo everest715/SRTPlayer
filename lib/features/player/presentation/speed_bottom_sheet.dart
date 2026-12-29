@@ -1,6 +1,7 @@
+import '../../shadow/plan.dart';
 import 'package:flutter/material.dart';
 
-const kSpeedOptions = [0.5, 0.7, 0.8, 1.0, 1.2, 1.5, 2.0];
+const kSpeedOptions = speeds;
 
 class SpeedBottomSheet extends StatelessWidget {
   final double currentSpeed;
