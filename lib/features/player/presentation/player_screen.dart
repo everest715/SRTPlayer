@@ -17,7 +17,8 @@ class PlayerScreen extends ConsumerStatefulWidget {
   ConsumerState<PlayerScreen> createState() => _PlayerScreenState();
 }
 
-class _PlayerScreenState extends ConsumerState<PlayerScreen> {
+class _PlayerScreenState extends ConsumerState<PlayerScreen>
+    with WidgetsBindingObserver {
   final ScrollController _scrollController = ScrollController();
   int _lastSentenceIndex = -1;
   final Map<int, GlobalKey> _cardKeys = {};
@@ -25,12 +26,27 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   GlobalKey _getCardKey(int index) {
     return _cardKeys.putIfAbsent(index, () => GlobalKey());
   }
+  late final PlayerNotifier _notifier;
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _notifier.leavePlayer(widget.audioFileId);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _notifier.saveProgress();
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _notifier = ref.read(playerProvider.notifier);
     Future.microtask(() async {
-      await ref.read(playerProvider.notifier).loadFile(widget.audioFileId);
+      if (mounted) await _notifier.loadFile(widget.audioFileId);
     });
     // 监听当前句子索引变化，自动滚动
     ref.listenManual(playerProvider, (prev, next) {
@@ -63,9 +79,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final notifier = ref.read(playerProvider.notifier);
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(playerAsync.value?.fileName ?? ''),
-      ),
+      appBar: AppBar(title: Text(playerAsync.value?.fileName ?? '')),
       body: playerAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('加载失败：$e')),
@@ -109,7 +123,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 onToggleLoop: () => notifier.toggleLooping(),
                 onToggleContinuousPlay: () {
                   notifier.toggleContinuousPlay();
-                  final cp = ref.read(playerProvider).value?.continuousPlay ?? true;
+                  final cp =
+                      ref.read(playerProvider).value?.continuousPlay ?? true;
                   Fluttertoast.showToast(msg: cp ? '连续播放：开' : '连续播放：关');
                 },
                 onSpeedTap: () => _showSpeedSheet(context),

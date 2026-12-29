@@ -17,6 +17,13 @@ class PlayerNotifier extends AsyncNotifier<PlayerState> {
   int _generation = 0;
   Future<void> _tail = Future.value();
   bool _disposed = false;
+  int? _activeClip;
+  void leavePlayer(int file) {
+    scheduleMicrotask(() {
+      if (!_disposed && state.valueOrNull?.audioFileId == file) pause();
+    });
+  }
+
   @override
   Future<PlayerState> build() async {
     _audio = ref.read(audioPlayerServiceProvider);
@@ -52,11 +59,13 @@ class PlayerNotifier extends AsyncNotifier<PlayerState> {
   }
 
   Future<void> loadFile(int audioFileId) {
+    final saved = saveProgress();
     final id = ++_generation;
     _detach();
     state = const AsyncLoading();
     return _command(id, () async {
       await _audio.pause();
+      await saved;
       if (id != _generation) return;
       final file = await ref
           .read(audioFileRepositoryProvider)
@@ -136,6 +145,7 @@ class PlayerNotifier extends AsyncNotifier<PlayerState> {
     await _command(id, () async {
       await _audio.playSegment(line.startTimeMs, line.endTimeMs, fromMs: start);
       if (id != _generation) return;
+      _activeClip = id;
       _listen(id, line);
       unawaited(saveProgress());
     });
@@ -191,13 +201,23 @@ class PlayerNotifier extends AsyncNotifier<PlayerState> {
   Future<void> pause() async {
     final s = state.valueOrNull;
     if (s == null || !s.isPlaying) return;
-    final pos = s.positionMs;
+    final pos = _playhead(s);
     final id = ++_generation;
     _detach();
     state = AsyncData(
       s.copyWith(status: PlayerPlaybackStatus.paused, positionMs: pos),
     );
     await _command(id, _audio.pause);
+    if (id == _generation) await saveProgress();
+  }
+
+  int _playhead(PlayerState s) {
+    if (s.isPlaying && _activeClip == _generation) {
+      final line = s.currentSentence!;
+      final ms = _audio.position.inMilliseconds;
+      if (ms >= line.startTimeMs && ms < line.endTimeMs) return ms;
+    }
+    return s.positionMs;
   }
 
   Future<void> togglePlayPause() async {
@@ -265,7 +285,7 @@ class PlayerNotifier extends AsyncNotifier<PlayerState> {
     try {
       await ref
           .read(playProgressRepositoryProvider)
-          .upsert(s.audioFileId, s.currentSentenceIndex, s.positionMs);
+          .upsert(s.audioFileId, s.currentSentenceIndex, _playhead(s));
     } catch (e) {
       debugPrint('保存进度失败 $e');
     }

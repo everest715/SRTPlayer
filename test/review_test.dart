@@ -161,6 +161,14 @@ void main() {
   tearDown(() {
     c.dispose();
   });
+  test('B03 pause checkpoints current position', () async {
+    await load();
+    await n().playSentence(1);
+    sound.emitPosition(2500);
+    await n().togglePlayPause();
+    expect(getState().positionMs, 2500);
+    expect(progress.last!.positionMs, 2500);
+  });
   test('B04 seek near end stays paused', () async {
     await load();
     await n().playSentence(0);
@@ -219,6 +227,21 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(getState().status, PlayerPlaybackStatus.idle);
       expect(lines.marked, [100, 101]);
+    },
+  );
+  test(
+    'interruption checkpoints engine position and toggling loop keeps paused',
+    () async {
+      await load();
+      await n().playSentence(1);
+      sound.position = const Duration(milliseconds: 2730);
+      sound.playing.add(false);
+      await Future<void>.delayed(Duration.zero);
+      n().toggleLooping();
+      expect(getState().status, PlayerPlaybackStatus.paused);
+      expect(progress.last!.positionMs, 2730);
+      await n().togglePlayPause();
+      expect(sound.starts.last, 2730);
     },
   );
   test('B08 concurrent inserts and empty file', () async {
