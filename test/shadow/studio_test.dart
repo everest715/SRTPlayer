@@ -37,6 +37,12 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(320, 660));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: Studio(book, 0)));
+    await tester.tap(find.text('预览'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('预计 '), findsOneWidget);
+    expect(book.saved, isNull);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('脱稿挑战'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(

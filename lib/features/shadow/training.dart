@@ -203,6 +203,32 @@ class Progress extends RoundPosition {
   };
 }
 
+bool canAdaptClip(Plan plan, Clip clip) =>
+    plan.adaptive &&
+    clip.first == clip.last &&
+    !clip.review &&
+    clip.phrase == null &&
+    clip.rule.practice == Practice.shadow;
+
+double plannedSpeed(Plan plan, Clip clip, Map<int, Record> records) =>
+    (canAdaptClip(plan, clip) ? records[clip.first]?.preferred : null) ??
+    clip.rule.speed;
+
+int estimateTraining(Plan plan, List<Clip> clips, Map<int, Record> records) {
+  int total = 0;
+  for (final (i, c) in clips.indexed) {
+    final changed = i > 0 && clips[i - 1].first != c.first;
+    final prepare = i == 0 || changed ? plan.ready : 0;
+    final ms = (c.length / plannedSpeed(plan, c, records)).ceil();
+    total +=
+        max(prepare, -c.rule.delay) +
+        (changed ? plan.gap : 0) +
+        plan.tail +
+        ms * (c.rule.practice == Practice.echo ? 2 : 1);
+  }
+  return total;
+}
+
 class Training extends ChangeNotifier {
   Training(
     this.audio,
@@ -261,17 +287,10 @@ class Training extends ChangeNotifier {
     );
   }
 
-  bool get canAdapt =>
-      plan.adaptive &&
-      !continuous &&
-      !looping &&
-      !clip.review &&
-      clip.phrase == null &&
-      clip.rule.practice == Practice.shadow;
+  bool get canAdapt => !continuous && !looping && canAdaptClip(plan, clip);
   double get speed =>
       p.overrideRate ??
-      (canAdapt ? records[clip.first]?.preferred : null) ??
-      clip.rule.speed;
+      (canAdapt ? plannedSpeed(plan, clip, records) : clip.rule.speed);
   List<double> get options => plan.adaptive ? adaptiveRates : speeds;
   int get speedIndex => options.indexOf(speed);
 

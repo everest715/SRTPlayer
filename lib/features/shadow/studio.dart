@@ -106,6 +106,70 @@ class _StudioState extends State<Studio> {
     );
   }
 
+  Future<void> preview() async {
+    final steps = schedule(
+      book.lines,
+      plan,
+      first: first,
+      last: last,
+      duration: book.file.durationMs,
+      phrases: plan.unit == UnitKind.phrase ? book.drills : const [],
+    );
+    final total = estimateTraining(plan, steps, book.records);
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => Scaffold(
+          appBar: AppBar(title: const Text('训练预览')),
+          body: SafeArea(
+            child: ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: steps.length + 1,
+              itemBuilder: (_, index) {
+                if (index == 0) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        plan.name,
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      Text(
+                        '第 ${first + 1} 至 ${last + 1} 句 · ${plan.cycles} 轮 · ${steps.length} 个片段',
+                      ),
+                      Text(
+                        '预计 ${formatDuration(((total + 999) ~/ 1000) * 1000)}',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const Text('包含准备、复述、收尾和切句时间，不含暂停、临时加练和设备加载时间。'),
+                      const Divider(),
+                    ],
+                  );
+                }
+                final c = steps[index - 1], rule = c.rule;
+                final label = c.first == c.last
+                    ? '第 ${c.first + 1} 句'
+                    : '第 ${c.first + 1}–${c.last + 1} 句';
+                final delay = rule.delay == 0 || rule.prompt == Prompt.hidden
+                    ? ''
+                    : ' · ${rule.delay < 0 ? "提前" : "延迟"} ${rule.delay.abs()} ms';
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    '$index. $label · ${c.label ?? modes[rule.practice.index]}',
+                  ),
+                  subtitle: Text(
+                    '${c.phrase ?? book.lines[c.first].text}\n${plannedSpeed(plan, c, book.records)}× · 原音 ${rule.practice == Practice.silent ? 0 : rule.volume}% · ${prompts[rule.prompt.index]}$delay',
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> run({
     bool resume = false,
     Set<int>? only,
@@ -410,16 +474,27 @@ class _StudioState extends State<Studio> {
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(12),
-          child: FilledButton.icon(
-            onPressed: busy ? null : () => guard(() => run()),
-            icon: const Icon(Icons.play_arrow),
-            label: Text(
-              busy
-                  ? '正在准备…'
-                  : resumes
-                  ? '重新开始训练'
-                  : '开始跟读',
-            ),
+          child: Row(
+            children: [
+              TextButton.icon(
+                onPressed: busy ? null : () => guard(preview),
+                icon: const Icon(Icons.list_alt),
+                label: const Text('预览'),
+              ),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: busy ? null : () => guard(() => run()),
+                  icon: const Icon(Icons.play_arrow),
+                  label: Text(
+                    busy
+                        ? '正在准备…'
+                        : resumes
+                        ? '重新开始训练'
+                        : '开始跟读',
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

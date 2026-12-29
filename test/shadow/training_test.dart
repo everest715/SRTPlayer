@@ -578,4 +578,20 @@ void main() {
       expect(t.record(1).preferred, isNull);
     },
   );
+  test('preview includes echo time, preparation, gaps and learned speeds', () {
+    final plan = Plan(
+      '时长',
+      [const Round(Practice.echo, 1), const Round(Practice.shadow, 1)],
+      adaptive: true,
+      ready: 500,
+      tail: 200,
+      gap: 300,
+    );
+    expect(
+      estimateTraining(plan, schedule(lines, plan), {
+        0: Record()..preferred = .5,
+      }),
+      9100,
+    );
+  });
 }
