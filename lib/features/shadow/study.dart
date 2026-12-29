@@ -104,6 +104,7 @@ Future<int> playBatches(BuildContext context, List<StudyBatch> queue) async {
           });
         },
         daily: book.daily,
+        requireRounds: true,
       );
       final active = task;
       final route = MaterialPageRoute<String>(

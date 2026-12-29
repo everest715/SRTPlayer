@@ -44,7 +44,32 @@ enum ResponseLevel { fast, missed, followed, fluent }
 
 final adaptiveRates = [for (int i = 10; i <= 40; i++) i / 20];
 
+// Use local calendar dates, independent of daylight saving transitions.
+int calendarDay(DateTime time) =>
+    DateTime.utc(time.year, time.month, time.day).millisecondsSinceEpoch ~/
+    Duration.millisecondsPerDay;
+String dayLabel(int day) => DateTime.fromMillisecondsSinceEpoch(
+  day * Duration.millisecondsPerDay,
+  isUtc: true,
+).toIso8601String().substring(0, 10);
+
 class Record {
+  static const offsets = [1, 3, 7, 14];
+  int? firstDay, practiceDay;
+  int reviews = 0;
+  int? get nextReview {
+    if (firstDay == null || mastered || reviews >= offsets.length) return null;
+    return max(firstDay! + offsets[reviews], (practiceDay ?? firstDay!) + 1);
+  }
+
+  void practicedOn(int day) {
+    if (practiceDay != null && day <= practiceDay!) return;
+    final due = nextReview;
+    if (due != null && day >= due) reviews++;
+    firstDay ??= day;
+    practiceDay = day;
+  }
+
   double? preferred;
 
   int listens = 0, unclassified = 0;
@@ -72,6 +97,24 @@ class Record {
       fastest = normal > 0 ? 1 : 0;
     }
     last = m['last'];
+    firstDay = m['firstDay'];
+    practiceDay = m['practiceDay'];
+    reviews = m['reviews'] ?? 0;
+    // Older records only have a last activity time. Do not infer any completed reviews.
+    if (!m.containsKey('firstDay') && count > 0 && last > 0) {
+      firstDay = practiceDay = calendarDay(
+        DateTime.fromMillisecondsSinceEpoch(last),
+      );
+    }
+    if (reviews < 0 ||
+        reviews > offsets.length ||
+        (firstDay == null) != (practiceDay == null) ||
+        (firstDay != null &&
+            (firstDay! < 0 ||
+                practiceDay! < firstDay! ||
+                practiceDay! > 3000000))) {
+      throw const FormatException('复习日期或次数无效');
+    }
     hard = m['hard'];
     mastered = m['mastered'];
   }
@@ -83,6 +126,9 @@ class Record {
     'extra': extra,
     'hidden': hidden,
     'normal': normal,
+    'firstDay': firstDay,
+    'practiceDay': practiceDay,
+    'reviews': reviews,
     'last': last,
     'fastest': fastest,
     'hard': hard,
@@ -239,6 +285,7 @@ class Training extends ChangeNotifier {
     this.p,
     this.persist, {
     this.daily,
+    this.requireRounds = false,
   }) {
     if (p.cursor < 0 || p.cursor >= clips.length) {
       throw const FormatException('训练记录超出范围');
@@ -255,6 +302,7 @@ class Training extends ChangeNotifier {
   final Progress p;
   final void Function() persist;
   final Map<String, DailyTotals>? daily;
+  final bool requireRounds;
   Clip get scheduled => clips[p.cursor];
   late Clip _clip = _activeClip();
   Clip get clip => _clip;
@@ -633,6 +681,16 @@ class Training extends ChangeNotifier {
           if (day != null) day.heard++;
           continue;
         }
+        // Queued study uses complete per-sentence plans. A demo, bonus
+        // or interrupted step cannot consume today's assignment.
+        final complete =
+            !p.repeat &&
+            c.round == plan.rounds.length - 1 &&
+            List.generate(
+              plan.rounds.length,
+              (k) => p.cursor - k,
+            ).every(p.finished.contains);
+        if (!requireRounds || complete) stat.practicedOn(calendarDay(now));
         stat.count++;
         p.practiced.add(i);
         if (day != null) day.practiced++;

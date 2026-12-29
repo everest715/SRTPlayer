@@ -1,3 +1,4 @@
+import '../../shadow/revision.dart';
 import '../../shadow/study.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,6 +20,30 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _importing = false;
   int? _dragOverFolderId;
+
+  Future<void> _openStudy(bool review) async {
+    try {
+      final books = await loadBooks(
+        ref.read(audioFileRepositoryProvider),
+        ref.read(sentenceRepositoryProvider),
+      );
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      if (books.isEmpty) {
+        Fluttertoast.showToast(msg: '请先导入教材');
+        return;
+      }
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => review ? ReviewList(books) : HardBook(books),
+        ),
+      );
+    } catch (e) {
+      Fluttertoast.showToast(msg: '读取教材失败 $e');
+    }
+  }
 
   Future<void> _importFile() async {
     setState(() => _importing = true);
@@ -129,28 +154,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           IconButton(
             tooltip: '难句本',
             icon: const Icon(Icons.star_outline),
-            onPressed: () async {
-              try {
-                final books = await loadBooks(
-                  ref.read(audioFileRepositoryProvider),
-                  ref.read(sentenceRepositoryProvider),
-                );
-                if (!context.mounted ||
-                    ModalRoute.of(context)?.isCurrent != true) {
-                  return;
-                }
-                if (books.isEmpty) {
-                  Fluttertoast.showToast(msg: '请先导入教材');
-                  return;
-                }
-                await Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => HardBook(books)),
-                );
-              } catch (e) {
-                Fluttertoast.showToast(msg: '读取难句失败 $e');
-              }
-            },
+            onPressed: () => _openStudy(false),
+          ),
+          IconButton(
+            tooltip: '复习计划',
+            icon: const Icon(Icons.event_repeat),
+            onPressed: () => _openStudy(true),
           ),
           PopupMenuButton<String>(
             onSelected: (value) {
