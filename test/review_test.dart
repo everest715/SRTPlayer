@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:srt_player/models/audio_file.dart';
 import 'package:srt_player/models/sentence.dart';
 import 'package:srt_player/models/play_progress.dart';
 import 'package:srt_player/core/storage/audio_file_repository.dart';
+import 'package:srt_player/core/storage/database.dart';
 import 'package:srt_player/core/storage/sentence_repository.dart';
 import 'package:srt_player/core/storage/speed_setting_repository.dart';
 import 'package:srt_player/core/storage/play_progress_repository.dart';
@@ -213,4 +216,25 @@ void main() {
       expect(lines.marked, [100, 101]);
     },
   );
+  test('B08 concurrent inserts and empty file', () async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    final dir = Directory.systemTemp.createTempSync('srtcheck_');
+    databaseFactory.setDatabasesPath(dir.path);
+    final db = await AppDatabase.instance;
+    final id = await db.insert('audio_files', {
+      'fileName': 'x',
+      'audioUri': '/x',
+      'createdAt': 'now',
+    });
+    expect(await SentenceRepository().isAllCompleted(id), false);
+    final repo = PlayProgressRepository();
+    await Future.wait([repo.upsert(id, 0, 0), repo.upsert(id, 1, 1000)]);
+    expect((await db.query('play_progress')).length, 1);
+    await db.delete('audio_files');
+    await repo.upsert(id, 2, 2000);
+    expect(await db.query('play_progress'), isEmpty);
+    await db.close();
+    dir.deleteSync(recursive: true);
+  });
 }

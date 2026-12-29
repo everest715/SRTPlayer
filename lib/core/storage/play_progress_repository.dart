@@ -18,20 +18,13 @@ class PlayProgressRepository {
 
   Future<void> upsert(int audioFileId, int sentenceIdx, int positionMs) async {
     final db = await _db();
-    final existing = await getByAudioFileId(audioFileId);
-    if (existing != null) {
-      await db.update(
-        'play_progress',
-        {'sentenceIdx': sentenceIdx, 'positionMs': positionMs},
-        where: 'audioFileId = ?',
-        whereArgs: [audioFileId],
-      );
-    } else {
-      await db.insert('play_progress', {
-        'audioFileId': audioFileId,
-        'sentenceIdx': sentenceIdx,
-        'positionMs': positionMs,
-      });
-    }
+    // A file may have been deleted while the last playback event was queued.
+    await db.rawInsert(
+      '''
+      INSERT OR REPLACE INTO play_progress(audioFileId, sentenceIdx, positionMs)
+      SELECT id, ?, ? FROM audio_files WHERE id = ?
+    ''',
+      [sentenceIdx, positionMs, audioFileId],
+    );
   }
 }

@@ -27,7 +27,11 @@ class SentenceRepository {
 
   Future<void> deleteByAudioFileId(int audioFileId) async {
     final db = await _db();
-    await db.delete('sentences', where: 'audioFileId = ?', whereArgs: [audioFileId]);
+    await db.delete(
+      'sentences',
+      where: 'audioFileId = ?',
+      whereArgs: [audioFileId],
+    );
   }
 
   Future<void> updateMarkStatus(int sentenceId, MarkStatus status) async {
@@ -53,9 +57,9 @@ class SentenceRepository {
   Future<bool> isAllCompleted(int audioFileId) async {
     final db = await _db();
     final result = await db.rawQuery(
-      'SELECT COUNT(*) AS cnt FROM sentences WHERE audioFileId = ? AND completed = 0',
+      'SELECT MIN(completed) AS done FROM sentences WHERE audioFileId = ?',
       [audioFileId],
     );
-    return (result.first['cnt'] as int) == 0;
+    return result.first['done'] == 1;
   }
 }
