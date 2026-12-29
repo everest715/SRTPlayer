@@ -40,6 +40,7 @@ class Progress {
   bool repeat = false, assisted = false;
   Prompt? promptOverride;
   int? startLine;
+  double? overrideRate, lowestRate;
   final finished = <int>{},
       normal = <int>{},
       hidden = <int>{},
@@ -54,6 +55,13 @@ class Progress {
     phase = Phase.values.byName(m['phase']);
     repeat = m['repeat'];
     startLine = m['startLine'];
+    overrideRate = (m['overrideRate'] as num?)?.toDouble();
+    lowestRate = (m['lowestRate'] as num?)?.toDouble();
+    for (final rate in [overrideRate, lowestRate]) {
+      if (rate != null && !speeds.contains(rate)) {
+        throw const FormatException('无效播放速度');
+      }
+    }
     assisted = m['assisted'] ?? false;
     if (m['promptOverride'] != null) {
       promptOverride = Prompt.values.byName(m['promptOverride']);
@@ -72,6 +80,8 @@ class Progress {
     'bonus': bonus,
     'repeat': repeat,
     'startLine': startLine,
+    'overrideRate': overrideRate,
+    'lowestRate': lowestRate,
     'assisted': assisted,
     'promptOverride': promptOverride?.name,
     'finished': finished.toList(),
@@ -122,6 +132,29 @@ class Training extends ChangeNotifier {
       c.cycle,
       label: c.label,
     );
+  }
+
+  double get speed => p.overrideRate ?? clip.rule.speed;
+  int get speedIndex => speeds.indexOf(speed);
+
+  void changeSpeed(double? rate) {
+    if (_closed || done || (rate != null && !speeds.contains(rate))) return;
+    final previous = speed;
+    p.overrideRate = rate;
+    if (p.phase == Phase.audio || p.phase == Phase.answer) {
+      if (p.offset > 0) p.lowestRate = min(previous, p.lowestRate ?? previous);
+      if (p.phase == Phase.answer) {
+        final left = ((clip.length - p.offset) / speed).ceil();
+        p.remaining = max(1, left);
+        if (running) {
+          _wait(Phase.answer, p.remaining);
+          return;
+        }
+      } else if (running) {
+        _command((_) => audio.setSpeed(speed));
+      }
+    }
+    _update();
   }
 
   bool get done => p.phase == Phase.done;
@@ -236,15 +269,16 @@ class Training extends ChangeNotifier {
       return;
     }
     if (phase == Phase.answer) {
-      p.offset =
-          clip.length - (ms * clip.rule.speed).round().clamp(0, clip.length);
+      p.offset = clip.length - (ms * speed).round().clamp(0, clip.length);
     }
     final clock = Stopwatch()..start();
     _timer = Timer.periodic(const Duration(milliseconds: 50), (_) {
       p.remaining = max(0, ms - clock.elapsedMilliseconds);
       if (phase == Phase.answer) {
-        p.offset = (clip.length - (p.remaining * clip.rule.speed).round())
-            .clamp(0, clip.length);
+        p.offset = (clip.length - (p.remaining * speed).round()).clamp(
+          0,
+          clip.length,
+        );
       }
       if (p.remaining == 0) {
         _completeWait();
@@ -287,14 +321,14 @@ class Training extends ChangeNotifier {
     }
   }
 
-  int get _readTime => (clip.length / clip.rule.speed).ceil();
+  int get _readTime => (clip.length / speed).ceil();
   void _play() {
     _cancel();
     p.phase = Phase.audio;
     final c = clip;
     final from = c.start + p.offset.clamp(0, c.length - 1);
     _command((id) async {
-      await audio.setSpeed(c.rule.speed);
+      await audio.setSpeed(speed);
       if (id != _epoch) return;
       await audio.playSegment(c.start, c.end, fromMs: from);
       if (id != _epoch) return;
@@ -342,9 +376,10 @@ class Training extends ChangeNotifier {
         final stat = record(i);
         stat.last = DateTime.now().millisecondsSinceEpoch;
         stat.count++;
-        stat.fastest = max(stat.fastest, c.rule.speed);
+        final sustained = min(speed, p.lowestRate ?? speed);
+        stat.fastest = max(stat.fastest, sustained);
         if (c.rule.practice != Practice.listen) {
-          if (c.rule.speed >= 1) {
+          if (sustained >= 1) {
             stat.normal++;
             p.normal.add(i);
           }
@@ -379,6 +414,8 @@ class Training extends ChangeNotifier {
     int? startLine,
   }) {
     _cancel();
+    if (p.cursor != index) p.overrideRate = null;
+    p.lowestRate = null;
     p.cursor = index;
     p.startLine = startLine;
     _clip = _activeClip();

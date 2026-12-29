@@ -284,4 +284,56 @@ void main() {
       expect(e.played, [0]);
     },
   );
+  test(
+    'speed updates live without replay, survives pause and resets next round',
+    () async {
+      t.resume();
+      await tick();
+      t.changeSpeed(.9);
+      await tick();
+      expect(e.rates.last, .9);
+      expect(e.played, [0]);
+      t.pause();
+      t.changeSpeed(.6);
+      expect(Progress.parse(t.p.toJson()).overrideRate, .6);
+      t.resume();
+      await tick();
+      expect(e.rates.last, .6);
+      e.end.add(null);
+      await tick();
+      expect(t.speed, 1);
+      expect(t.p.overrideRate, isNull);
+      e.pos.add(const Duration(milliseconds: 300));
+      await tick();
+      t.changeSpeed(.7);
+      t.changeSpeed(null);
+      e.end.add(null);
+      await tick();
+      expect(t.p.normal, isEmpty);
+    },
+  );
+  test(
+    'speed rescales the remaining independent reading time while paused',
+    () async {
+      plan.rounds = [const Round(Practice.silent, 1)];
+      final task = Training(
+        e,
+        lines,
+        plan,
+        schedule(lines, plan),
+        {},
+        Progress(),
+        () {},
+      );
+      task.resume();
+      task.pause();
+      task.changeSpeed(.5);
+      expect(task.p.remaining, 2000);
+      task.resume();
+      task.changeSpeed(2);
+      expect(task.p.remaining, 500);
+      await task.close();
+      task.dispose();
+    },
+  );
 }

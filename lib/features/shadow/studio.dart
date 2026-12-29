@@ -848,7 +848,7 @@ class _PracticeViewState extends State<PracticeView>
                         c.phrase ?? line.text,
                         c.first == c.last ? c.start : line.startTimeMs,
                         c.first == c.last ? c.end : line.endTimeMs,
-                        c.rule.speed,
+                        t.speed,
                       ),
                     ),
                   );
@@ -885,7 +885,7 @@ class _PracticeViewState extends State<PracticeView>
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Text(
-                              '${p.repeat ? '加练 · ' : ''}$counter   ·   ${c.rule.speed}×${t.plan.cycles > 1 ? '   ·   第 ${c.cycle + 1} 轮' : ''}',
+                              '${p.repeat ? '加练 · ' : ''}$counter   ·   ${t.speed}×${t.plan.cycles > 1 ? '   ·   第 ${c.cycle + 1} 轮' : ''}',
                               style: theme.textTheme.titleMedium,
                             ),
                             if (prompt == Prompt.full && i > 0)
@@ -973,6 +973,36 @@ class _PracticeViewState extends State<PracticeView>
                 ),
               ),
               if (controls) ...[
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    IconButton(
+                      tooltip: '减速',
+                      onPressed: t.speedIndex <= 0
+                          ? null
+                          : () => t.changeSpeed(speeds[t.speedIndex - 1]),
+                      icon: const Icon(Icons.remove_circle_outline),
+                    ),
+                    TextButton(
+                      onPressed: p.overrideRate == null
+                          ? null
+                          : () => t.changeSpeed(null),
+                      child: Text(
+                        p.overrideRate == null
+                            ? '${t.speed}×'
+                            : '${t.speed}× · 恢复方案',
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '加速',
+                      onPressed: t.speedIndex >= speeds.length - 1
+                          ? null
+                          : () => t.changeSpeed(speeds[t.speedIndex + 1]),
+                      icon: const Icon(Icons.add_circle_outline),
+                    ),
+                  ],
+                ),
                 LinearProgressIndicator(value: p.offset / c.length),
                 Wrap(
                   alignment: WrapAlignment.center,

@@ -110,7 +110,7 @@ class Lesson {
           ? c.length
           : c.end - lines[start].startTimeMs;
       final limit = p.phase == Phase.answer
-          ? (length / c.rule.speed).ceil()
+          ? (length / (p.overrideRate ?? c.rule.speed)).ceil()
           : 5000;
       if (length <= 0 ||
           p.offset < 0 ||
