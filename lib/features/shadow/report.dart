@@ -43,8 +43,24 @@ class LessonSummary {
   final String name;
   final int length, elapsed;
   final List<Record> stats;
+  final Map<String, DailyTotals> daily;
+  int get listened => stats.where((s) => s.listens > 0).length;
+  static Map<String, DailyTotals> trend(List<LessonSummary> lessons) {
+    final result = <String, DailyTotals>{};
+    for (final l in lessons) {
+      l.daily.forEach(
+        (date, totals) => result.putIfAbsent(date, DailyTotals.new).add(totals),
+      );
+    }
+    return result;
+  }
+
   LessonSummary(Map data)
-    : name = jsonDecode(data['lesson'])[0],
+    : daily = {
+        for (final entry in (data['daily'] as Map? ?? {}).entries)
+          entry.key as String: DailyTotals.parse(entry.value),
+      },
+      name = jsonDecode(data['lesson'])[0],
       length = jsonDecode(data['lesson'])[1],
       elapsed =
           (data['historyMs'] ?? 0) +
@@ -76,6 +92,12 @@ class FamilyReport extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final all = LessonSummary.all(lesson);
+    final daily = LessonSummary.trend(all);
+    final dates = daily.keys.toList()..sort((a, b) => b.compareTo(a));
+    final peak = daily.values.fold<int>(
+      1,
+      (n, d) => d.practiced > n ? d.practiced : n,
+    );
     final time = all.fold<int>(0, (sum, l) => sum + l.elapsed);
     return Scaffold(
       appBar: AppBar(title: const Text('家长报告')),
@@ -93,6 +115,29 @@ class FamilyReport extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           const Text('时长含准备和收尾，不含暂停。原速和脱稿按训练片段结束统计，无法证明实际开口或发音准确度。掌握由学生自评。'),
+          if (dates.isNotEmpty)
+            ExpansionTile(
+              initiallyExpanded: true,
+              title: const Text('每日记录 · 整句遍数'),
+              subtitle: const Text('同一句练多遍分别计数，示范单列'),
+              children: [
+                for (final date in dates)
+                  ListTile(
+                    title: Text('$date   练习 ${daily[date]!.practiced} 遍'),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        LinearProgressIndicator(
+                          value: daily[date]!.practiced / peak,
+                        ),
+                        Text(
+                          '示范 ${daily[date]!.heard} · 原速及以上 ${daily[date]!.normal} · 脱稿 ${daily[date]!.hidden}',
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
           if (all.isEmpty)
             const Padding(
               padding: EdgeInsets.all(32),
@@ -113,7 +158,7 @@ class FamilyReport extends StatelessWidget {
                     LinearProgressIndicator(value: l.covered / l.length),
                     const SizedBox(height: 8),
                     Text(
-                      '已练 ${l.covered}/${l.length} 句 · 累计 ${formatDuration(l.elapsed)}',
+                      '听过示范 ${l.listened} 句 · 已练 ${l.covered}/${l.length} 句 · 累计 ${formatDuration(l.elapsed)}',
                     ),
                     Text(
                       '原速 ${l.normal} 句 · 脱稿 ${l.hidden} 句\n已掌握 ${l.mastered} 句 · 难句 ${l.hard} 句',

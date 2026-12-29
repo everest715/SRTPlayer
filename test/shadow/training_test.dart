@@ -393,4 +393,79 @@ void main() {
     await task.close();
     task.dispose();
   });
+  test(
+    'demos are separate and skipping an answer cannot complete all scheduled rounds',
+    () async {
+      plan.rounds = [
+        const Round(Practice.listen, 1),
+        const Round(Practice.echo, 1),
+        const Round(Practice.shadow, 1),
+      ];
+      final days = <String, DailyTotals>{};
+      final task = Training(
+        e,
+        lines,
+        plan,
+        schedule(lines, plan, last: 0),
+        {},
+        Progress(),
+        () {},
+        daily: days,
+      );
+      task.resume();
+      await tick();
+      e.end.add(null);
+      await tick();
+      expect(task.record(0).count, 0);
+      expect(task.record(0).listens, 1);
+      expect(task.p.practiced, isEmpty);
+      e.end.add(null);
+      await tick();
+      task.skipWait();
+      await tick();
+      e.end.add(null);
+      await tick();
+      expect(task.p.practiced, {0});
+      expect(task.completed, isEmpty);
+      expect(days.values.single.practiced, 1);
+      expect(days.values.single.heard, 1);
+      expect(days.values.single.hidden, 0);
+      await task.close();
+      task.dispose();
+    },
+  );
+  test(
+    'revealing one sentence in a hidden passage leaves the other sentence unassisted',
+    () async {
+      final passage = Plan(
+        '脱稿',
+        [const Round(Practice.shadow, 1, Prompt.hidden)],
+        unit: UnitKind.passage,
+        ready: 0,
+        tail: 0,
+      );
+      final task = Training(
+        e,
+        lines,
+        passage,
+        schedule(lines, passage),
+        {},
+        Progress(),
+        () {},
+      );
+      task.resume();
+      await tick();
+      task.reveal(true);
+      task.reveal(false);
+      expect(Progress.parse(task.p.toJson()).hints, {0});
+      e.pos.add(const Duration(milliseconds: 1200));
+      await tick();
+      e.end.add(null);
+      await tick();
+      expect(task.p.hidden, {1});
+      expect(task.completed, {0, 1});
+      await task.close();
+      task.dispose();
+    },
+  );
 }

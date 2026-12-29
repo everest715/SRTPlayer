@@ -29,6 +29,7 @@ class Lesson {
   Map<int, Record> records = {};
   List<Cue> words = [], phrases = [];
   int historyMs = 0;
+  Map<String, DailyTotals> daily = {};
   Map? saved;
   Map<String, Plan> custom = {};
   late Plan selected;
@@ -45,6 +46,7 @@ class Lesson {
     phrases = [];
     saved = null;
     historyMs = 0;
+    daily = {};
     final fallback =
         prefs.getString(folderKey) ?? prefs.getString('${prefix}default');
     selected = fallback == null
@@ -93,8 +95,17 @@ class Lesson {
       final steps = buildClips(checkpoint);
       if (p.cursor < 0 ||
           p.cursor >= steps.length ||
+          p.partialFrom.entries.any(
+            (v) =>
+                v.key < 0 ||
+                v.key >= steps.length ||
+                v.value < steps[v.key].first ||
+                v.value > steps[v.key].last,
+          ) ||
           p.finished.any((i) => i < 0 || i >= steps.length) ||
           {
+            ...p.listened,
+            ...p.practiced,
             ...p.normal,
             ...p.hidden,
             ...p.partial,
@@ -131,6 +142,14 @@ class Lesson {
     }
     final history = m['historyMs'] ?? 0;
     if (history is! int || history < 0) throw const FormatException('练习时长无效');
+    final days = <String, DailyTotals>{};
+    (m['daily'] as Map?)?.forEach((k, v) {
+      if (k is! String || k.length != 10 || DateTime.tryParse(k) == null) {
+        throw const FormatException('日期无效');
+      }
+      days[k] = DailyTotals.parse(v);
+    });
+    daily = days;
     historyMs = history;
     words = w;
     phrases = ph;
@@ -142,6 +161,7 @@ class Lesson {
   String export() => jsonEncode({
     'version': 1,
     'historyMs': historyMs,
+    'daily': daily,
     'lesson': signature,
     'records': records.map((i, v) => MapEntry('$i', v)),
     'selected': selected,

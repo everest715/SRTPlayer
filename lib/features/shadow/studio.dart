@@ -136,6 +136,7 @@ class _StudioState extends State<Studio> {
             }),
           );
         },
+        daily: book.daily,
       );
       final task = training;
       final route = MaterialPageRoute<String>(
@@ -583,7 +584,7 @@ class _StudioState extends State<Studio> {
                     contentPadding: EdgeInsets.zero,
                     title: Text('${i + 1}. ${book.lines[i].text}'),
                     subtitle: Text(
-                      '完成 ${book.records[i]!.count} 遍 · 加练 ${book.records[i]!.extra} 次 · 最高 ${book.records[i]!.fastest}×\n${book.records[i]!.mastered ? '已掌握' : '练习中'} · 脱稿 ${book.records[i]!.hidden} 遍',
+                      '示范 ${book.records[i]!.listens} 遍 · 练习 ${book.records[i]!.count} 遍 · 加练 ${book.records[i]!.extra} 次${book.records[i]!.fastest > 0 ? ' · 最高 ${book.records[i]!.fastest}×' : ''}${book.records[i]!.unclassified > 0 ? ' · 旧版未分类 ${book.records[i]!.unclassified} 遍' : ''}\n${book.records[i]!.mastered ? '已掌握' : '练习中'} · 脱稿 ${book.records[i]!.hidden} 遍',
                     ),
                     trailing: IconButton(
                       tooltip: '需要强化',
@@ -767,14 +768,6 @@ class _PracticeViewState extends State<PracticeView>
           : c.label ??
                 '${c.phrase == null ? '' : '意群 · '}第 ${c.round + 1}/${t.plan.rounds.length} 遍';
       if (t.done) {
-        final completed = <int>{
-          ...p.partial,
-          for (final k in p.finished)
-            if (!t.clips[k].review &&
-                t.clips[k].phrase == null &&
-                t.clips[k].round == t.plan.rounds.length - 1)
-              for (int j = t.clips[k].first; j <= t.clips[k].last; j++) j,
-        };
         return Scaffold(
           appBar: AppBar(title: const Text('训练小结')),
           body: SafeArea(
@@ -794,8 +787,10 @@ class _PracticeViewState extends State<PracticeView>
                 ),
                 const SizedBox(height: 24),
                 for (final row in [
-                  ('完成句子', completed.length),
-                  ('完成遍数（含加练）', t.roundCount),
+                  ('听过示范', p.listened.length),
+                  ('已练句数', p.practiced.length),
+                  ('完成全部指定遍次', t.completed.length),
+                  ('完成片段（含示范和加练）', t.roundCount),
                   ('原速及以上', p.normal.length),
                   ('脱稿练习', p.hidden.length),
                   ('本课难句', t.records.values.where((r) => r.hard).length),
@@ -807,7 +802,7 @@ class _PracticeViewState extends State<PracticeView>
                       style: theme.textTheme.titleLarge,
                     ),
                   ),
-                const Text('按完成的训练片段统计，掌握程度由你自己判断。'),
+                const Text('按训练进度统计，未检测是否开口。加练不替代计划遍次。'),
                 const SizedBox(height: 20),
                 if (t.records.values.any((r) => r.hard))
                   FilledButton(
@@ -889,7 +884,10 @@ class _PracticeViewState extends State<PracticeView>
                               '${p.repeat && !t.looping ? '加练 · ' : ''}$counter   ·   ${t.speed}×${t.plan.cycles > 1 ? '   ·   第 ${c.cycle + 1} 轮' : ''}',
                               style: theme.textTheme.titleMedium,
                             ),
-                            if (prompt == Prompt.full && i > 0)
+                            if (prompt == Prompt.full &&
+                                (p.promptOverride ?? c.rule.prompt) ==
+                                    Prompt.full &&
+                                i > 0)
                               Padding(
                                 padding: const EdgeInsets.only(top: 20),
                                 child: Text(
@@ -912,7 +910,10 @@ class _PracticeViewState extends State<PracticeView>
                               ),
                             ),
                             const SizedBox(height: 20),
-                            if (prompt == Prompt.full && i + 1 < t.lines.length)
+                            if (prompt == Prompt.full &&
+                                (p.promptOverride ?? c.rule.prompt) ==
+                                    Prompt.full &&
+                                i + 1 < t.lines.length)
                               Text(
                                 t.lines[i + 1].text,
                                 maxLines: 2,

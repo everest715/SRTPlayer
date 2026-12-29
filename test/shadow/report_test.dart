@@ -43,15 +43,25 @@ void main() {
         ..hard = false;
       expect(Advice.forLesson(book).plan.name, '强化跟读');
       book.begin(Plan.presets()[3], 0, 0, null);
+      book.daily['2026-01-02'] = DailyTotals()
+        ..practiced = 2
+        ..normal = 1;
       await book.write();
       final summary = LessonSummary.all(book).single;
       expect(summary.elapsed, 3000);
       expect(summary.normal, 1);
+      expect(
+        LessonSummary.trend([summary, summary])['2026-01-02']!.practiced,
+        4,
+      );
+      expect(Lesson(book.file, lines, prefs).daily.values.single.normal, 1);
       await book.switchStudent('B');
       expect(LessonSummary.all(book), isEmpty);
+      expect(book.daily, isEmpty);
       await removeTraining([1]);
       await book.switchStudent('默认学生');
       expect(LessonSummary.all(book), isEmpty);
+      expect(book.daily, isEmpty);
     },
   );
 }

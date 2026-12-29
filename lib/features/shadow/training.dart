@@ -7,23 +7,68 @@ import 'plan.dart';
 
 enum Phase { ready, audio, answer, tail, gap, done }
 
+// Completed, whole-sentence attempts, grouped by local calendar day.
+class DailyTotals {
+  int heard = 0, practiced = 0, normal = 0, hidden = 0;
+  DailyTotals();
+  DailyTotals.parse(Map m) {
+    heard = m['heard'];
+    practiced = m['practiced'];
+    normal = m['normal'];
+    hidden = m['hidden'];
+    if (heard < 0 ||
+        practiced < 0 ||
+        normal < 0 ||
+        hidden < 0 ||
+        normal > practiced ||
+        hidden > practiced) {
+      throw const FormatException('每日练习次数无效');
+    }
+  }
+  void add(DailyTotals other) {
+    heard += other.heard;
+    practiced += other.practiced;
+    normal += other.normal;
+    hidden += other.hidden;
+  }
+
+  Map<String, int> toJson() => {
+    'heard': heard,
+    'practiced': practiced,
+    'normal': normal,
+    'hidden': hidden,
+  };
+}
+
 class Record {
+  int listens = 0, unclassified = 0;
   int count = 0, extra = 0, hidden = 0, normal = 0, last = 0;
   double fastest = 0;
   bool hard = false, mastered = false;
   Record();
   Record.parse(Map m) {
     count = m['count'];
+    listens = m['listens'] ?? 0;
+    unclassified = m['unclassified'] ?? 0;
     extra = m['extra'];
     hidden = m['hidden'];
     normal = m['normal'];
     fastest = (m['fastest'] as num).toDouble();
+    if (!m.containsKey('listens')) {
+      // Prior versions included demonstrations in count and fastest.
+      final known = max(normal, hidden);
+      unclassified = max(0, count - known);
+      count = known;
+      fastest = normal > 0 ? 1 : 0;
+    }
     last = m['last'];
     hard = m['hard'];
     mastered = m['mastered'];
   }
   Map<String, dynamic> toJson() => {
     'count': count,
+    'listens': listens,
+    'unclassified': unclassified,
     'extra': extra,
     'hidden': hidden,
     'normal': normal,
@@ -37,7 +82,14 @@ class Record {
 class RoundPosition {
   int offset = 0, remaining = 0;
   Phase phase = Phase.ready;
-  bool repeat = false, assisted = false;
+  bool repeat = false, legacyHint = false;
+  final hints = <int>{};
+  bool get assisted => legacyHint || hints.isNotEmpty;
+  void resetHints() {
+    hints.clear();
+    legacyHint = false;
+  }
+
   int? startLine;
   double? overrideRate, lowestRate;
   void restorePosition(Map m) {
@@ -53,7 +105,10 @@ class RoundPosition {
         throw const FormatException('无效播放速度');
       }
     }
-    assisted = m['assisted'] ?? false;
+    legacyHint = m['assisted'] ?? false;
+    hints
+      ..clear()
+      ..addAll(List<int>.from(m['hints'] ?? []));
   }
 
   Map<String, dynamic> positionJson() => {
@@ -64,13 +119,16 @@ class RoundPosition {
     'startLine': startLine,
     'overrideRate': overrideRate,
     'lowestRate': lowestRate,
-    'assisted': assisted,
+    'assisted': legacyHint,
+    'hints': hints.toList(),
   };
 }
 
 class Progress extends RoundPosition {
   int cursor = 0, elapsed = 0, bonus = 0, loops = 0;
   int? loopLine;
+  final partialFrom = <int, int>{};
+  final listened = <int>{}, practiced = <int>{};
   RoundPosition? suspended;
   Prompt? promptOverride;
   final finished = <int>{},
@@ -94,6 +152,11 @@ class Progress extends RoundPosition {
     if (m['promptOverride'] != null) {
       promptOverride = Prompt.values.byName(m['promptOverride']);
     }
+    (m['partialFrom'] as Map?)?.forEach(
+      (k, v) => partialFrom[int.parse(k)] = v,
+    );
+    listened.addAll(List<int>.from(m['listened'] ?? []));
+    practiced.addAll(List<int>.from(m['practiced'] ?? []));
     finished.addAll(List<int>.from(m['finished']));
     partial.addAll(List<int>.from(m['partial'] ?? []));
     normal.addAll(List<int>.from(m['normal']));
@@ -108,6 +171,9 @@ class Progress extends RoundPosition {
     'loopLine': loopLine,
     'suspended': suspended?.positionJson(),
     'promptOverride': promptOverride?.name,
+    'partialFrom': partialFrom.map((k, v) => MapEntry('$k', v)),
+    'listened': listened.toList(),
+    'practiced': practiced.toList(),
     'finished': finished.toList(),
     'partial': partial.toList(),
     'normal': normal.toList(),
@@ -123,8 +189,9 @@ class Training extends ChangeNotifier {
     this.clips,
     this.records,
     this.p,
-    this.persist,
-  ) {
+    this.persist, {
+    this.daily,
+  }) {
     if (p.cursor < 0 || p.cursor >= clips.length) {
       throw const FormatException('训练记录超出范围');
     }
@@ -139,6 +206,7 @@ class Training extends ChangeNotifier {
   final Map<int, Record> records;
   final Progress p;
   final void Function() persist;
+  final Map<String, DailyTotals>? daily;
   Clip get scheduled => clips[p.cursor];
   late Clip _clip = _activeClip();
   Clip get clip => _clip;
@@ -231,10 +299,27 @@ class Training extends ChangeNotifier {
   int _lastSave = 0;
   int get roundCount => p.finished.length + p.bonus;
 
+  Set<int> get completed {
+    final eligible = <int>{}, incomplete = <int>{};
+    for (final (k, c) in clips.indexed) {
+      if (c.review) continue;
+      final from = p.finished.contains(k)
+          ? c.first
+          : p.partialFrom[k] ?? c.last + 1;
+      for (int i = c.first; i <= c.last; i++) {
+        if (c.phrase == null && c.rule.practice != Practice.listen) {
+          eligible.add(i);
+        }
+        if (i < from) incomplete.add(i);
+      }
+    }
+    return eligible.difference(incomplete);
+  }
+
   void _update({bool checkpoint = true}) {
     if (_closed) return;
     if (prompt != Prompt.hidden && p.phase != Phase.tail && !done) {
-      p.assisted = true;
+      p.hints.add(sentence);
     }
     if (checkpoint || elapsed - _lastSave >= 5000) {
       p.elapsed = elapsed;
@@ -312,9 +397,8 @@ class Training extends ChangeNotifier {
     _timer = Timer.periodic(const Duration(milliseconds: 50), (_) {
       p.remaining = max(0, ms - clock.elapsedMilliseconds);
       if (phase == Phase.answer) {
-        p.offset = (clip.length - (p.remaining * speed).round()).clamp(
-          0,
-          clip.length,
+        _setOffset(
+          (clip.length - (p.remaining * speed).round()).clamp(0, clip.length),
         );
       }
       if (p.remaining == 0) {
@@ -359,6 +443,17 @@ class Training extends ChangeNotifier {
   }
 
   int get _readTime => (clip.length / speed).ceil();
+  void _setOffset(int offset) {
+    final from = sentence;
+    p.offset = offset;
+    if (prompt != Prompt.hidden) {
+      final to = sentence;
+      for (int i = from; i <= to; i++) {
+        p.hints.add(i);
+      }
+    }
+  }
+
   void _play() {
     _cancel();
     p.phase = Phase.audio;
@@ -372,14 +467,14 @@ class Training extends ChangeNotifier {
       _subscriptions.add(
         audio.positionStream.listen((v) {
           if (id != _epoch) return;
-          p.offset = (v.inMilliseconds - c.start).clamp(0, c.length);
+          _setOffset((v.inMilliseconds - c.start).clamp(0, c.length));
           _update(checkpoint: false);
         }, onError: (Object e) => _fail(id, e)),
       );
       _subscriptions.add(
         audio.playerCompleteStream.listen((_) {
           if (id != _epoch) return;
-          p.offset = c.length;
+          _setOffset(c.length);
           if (c.rule.practice == Practice.echo) {
             _wait(Phase.answer, _readTime);
           } else {
@@ -403,28 +498,44 @@ class Training extends ChangeNotifier {
       if (looping) p.loops++;
     } else if (c.first == scheduled.first) {
       p.finished.add(p.cursor);
-    } else if (!c.review && c.round == plan.rounds.length - 1) {
-      for (var i = c.first; i <= c.last; i++) {
+    } else if (!c.review) {
+      p.partialFrom[p.cursor] = min(
+        p.partialFrom[p.cursor] ?? c.first,
+        c.first,
+      );
+      for (int i = c.first; i <= c.last; i++) {
         p.partial.add(i);
       }
     }
-    // Phrase drills count as rounds, but do not complete the parent sentence.
     if (c.phrase == null) {
+      final now = DateTime.now();
+      final day = daily?.putIfAbsent(
+        now.toIso8601String().substring(0, 10),
+        DailyTotals.new,
+      );
       for (int i = c.first; i <= c.last; i++) {
         final stat = record(i);
-        stat.last = DateTime.now().millisecondsSinceEpoch;
+        stat.last = now.millisecondsSinceEpoch;
+        if (c.rule.practice == Practice.listen) {
+          stat.listens++;
+          p.listened.add(i);
+          if (day != null) day.heard++;
+          continue;
+        }
         stat.count++;
+        p.practiced.add(i);
+        if (day != null) day.practiced++;
         final sustained = min(speed, p.lowestRate ?? speed);
         stat.fastest = max(stat.fastest, sustained);
-        if (c.rule.practice != Practice.listen) {
-          if (sustained >= 1) {
-            stat.normal++;
-            p.normal.add(i);
-          }
-          if (!p.assisted) {
-            stat.hidden++;
-            p.hidden.add(i);
-          }
+        if (sustained >= 1) {
+          stat.normal++;
+          p.normal.add(i);
+          if (day != null) day.normal++;
+        }
+        if (!p.legacyHint && !p.hints.contains(i)) {
+          stat.hidden++;
+          p.hidden.add(i);
+          if (day != null) day.hidden++;
         }
       }
     }
@@ -448,7 +559,7 @@ class Training extends ChangeNotifier {
       p.remaining = plan.ready;
       p.offset = 0;
       p.lowestRate = null;
-      p.assisted = false;
+      p.resetHints();
       _clip = _activeClip();
     }
     running = false;
@@ -501,7 +612,7 @@ class Training extends ChangeNotifier {
     _clip = _activeClip();
     p.offset = 0;
     p.repeat = repeat;
-    p.assisted = false;
+    p.resetHints();
     running = true;
     error = null;
     _clock.start();
