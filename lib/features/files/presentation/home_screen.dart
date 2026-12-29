@@ -31,6 +31,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           Fluttertoast.showToast(msg: '「${result.duplicateName}」已存在，已跳过导入');
           return;
         }
+        if (result.warning != null) {
+          Fluttertoast.showToast(msg: result.warning!);
+        }
         if (result.errors.isNotEmpty) {
           Fluttertoast.showToast(
             msg: '跳过 ${result.errors.length} 条异常字幕，${result.errors.first}',

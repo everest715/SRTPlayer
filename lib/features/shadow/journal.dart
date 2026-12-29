@@ -79,7 +79,16 @@ class Lesson {
     selected = fallback == null
         ? Plan.presets()[1]
         : Plan.parse(jsonDecode(fallback));
-    if (raw['lesson'] == signature) _apply(raw);
+    if (raw['lesson'] == signature) {
+      _apply(raw);
+    } else {
+      final rawCues = prefs.getString('shadow.media.words.${file.id}');
+      if (rawCues != null) {
+        final data = jsonDecode(rawCues);
+        words = Cue.parse(data['words']);
+        phrases = Cue.parse(data['phrases']);
+      }
+    }
   }
 
   Future<void> switchStudent(String name) async {

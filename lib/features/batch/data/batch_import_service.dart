@@ -40,6 +40,11 @@ class BatchImportService {
     }
 
     final files = await dir.list().where((f) => f is File).toList();
+    final sidecars = {
+      for (final f in files)
+        if (f.path.toLowerCase().endsWith('.words.json'))
+          p.basename(f.path).toLowerCase(): f.path,
+    };
     final subtitles = {
       for (final file in files)
         if (p.extension(file.path).toLowerCase() == '.srt')
@@ -77,7 +82,9 @@ class BatchImportService {
           srtPath,
           fileName,
           folderId: folderId,
+          sidecar: sidecars['$fileName.words.json'.toLowerCase()],
         );
+        if (result.warning != null) errors.add('$fileName ${result.warning}');
         errors.addAll(result.errors.map((e) => '$fileName $e'));
         existingNames.add(fileName);
         success++;

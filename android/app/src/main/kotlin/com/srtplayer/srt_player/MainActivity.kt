@@ -169,7 +169,7 @@ class MainActivity : FlutterActivity() {
                 val filename = it.getString(1) ?: continue
                 if (it.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) continue
                 if (filename != File(filename).name ||
-                    !(filename.endsWith(".mp3", true) || filename.endsWith(".srt", true))) continue
+                    !(filename.endsWith(".mp3", true) || filename.endsWith(".srt", true) || filename.endsWith(".words.json", true))) continue
                 val source = DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0))
                 val dest = File(stage, filename)
                 check(dest.createNewFile()) { "重名文件 $filename" }

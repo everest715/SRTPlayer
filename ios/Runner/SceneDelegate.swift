@@ -132,7 +132,7 @@ class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
       do {
         try fm.createDirectory(at: stage, withIntermediateDirectories: false)
         let files = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey])
-        for file in files where ["mp3", "srt"].contains(file.pathExtension.lowercased()) {
+        for file in files where ["mp3", "srt"].contains(file.pathExtension.lowercased()) || file.lastPathComponent.lowercased().hasSuffix(".words.json") {
           guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
           try fm.copyItem(at: file, to: stage.appendingPathComponent(file.lastPathComponent))
         }

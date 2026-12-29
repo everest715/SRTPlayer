@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../shadow/plan.dart';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:just_audio/just_audio.dart';
@@ -10,11 +13,12 @@ import '../../../models/audio_file.dart';
 class FileImportResult {
   final AudioFile? audioFile;
   final List<SrtParseError> errors;
-  final String? duplicateName;
+  final String? duplicateName, warning;
   FileImportResult({
     this.audioFile,
     this.errors = const [],
     this.duplicateName,
+    this.warning,
   });
   bool get isDuplicate => duplicateName != null;
 }
@@ -55,7 +59,34 @@ class FileImportService {
       }
       sub = result.files.first.path!;
     }
-    return importPair(path, sub, name);
+    final sidecar = picked.files
+        .where((f) => f.name.toLowerCase() == '$name.words.json'.toLowerCase())
+        .firstOrNull
+        ?.path;
+    return importPair(
+      path,
+      sub,
+      name,
+      sidecar:
+          sidecar ??
+          (Platform.isAndroid || Platform.isIOS
+              ? null
+              : p.join(p.dirname(path), '$name.words.json')),
+    );
+  }
+
+  static Future<void> storeCues(int id, String raw) async {
+    final data = jsonDecode(raw) as Map;
+    final w = Cue.parse(data['words'] ?? []);
+    final ph = Cue.parse(data['phrases'] ?? []);
+    if (w.isEmpty && ph.isEmpty) throw const FormatException('空时间轴');
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setString(
+      'shadow.media.words.$id',
+      jsonEncode({'words': w, 'phrases': ph}),
+    )) {
+      throw StateError('无法保存时间轴');
+    }
   }
 
   static PlatformFile? matchingSubtitle(
@@ -74,6 +105,7 @@ class FileImportService {
     String srt,
     String name, {
     int? folderId,
+    String? sidecar,
   }) async {
     final parsed = SrtParser.parseWithErrors(await File(srt).readAsString());
     if (parsed.entries.isEmpty) {
@@ -100,7 +132,21 @@ class FileImportService {
         ),
         parsed.entries,
       );
-      return FileImportResult(audioFile: file, errors: parsed.errors);
+      String? warning;
+      if (sidecar != null) {
+        try {
+          if (await File(sidecar).exists()) {
+            await storeCues(file.id!, await File(sidecar).readAsString());
+          }
+        } catch (_) {
+          warning = '词级时间轴读取失败，仍可使用 SRT 跟读';
+        }
+      }
+      return FileImportResult(
+        audioFile: file,
+        errors: parsed.errors,
+        warning: warning,
+      );
     } catch (_) {
       await AudioLibrary.remove(uri);
       rethrow;

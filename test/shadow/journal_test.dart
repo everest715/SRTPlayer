@@ -1,3 +1,4 @@
+import 'package:srt_player/features/files/data/file_import_service.dart';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -29,7 +30,12 @@ void main() {
         audioUri: 'a',
         createdAt: DateTime.now(),
       );
+      await FileImportService.storeCues(
+        1,
+        '{"words":[{"word":"Hello","start":0,"end":0.8}]}',
+      );
       final book = Lesson(file, lines, prefs);
+      expect(book.words.single.end, 800);
       await book.savePlan(Plan.presets()[0], '文件夹');
       expect(Lesson(file.copyWith(id: 2), lines, prefs).selected.name, '入门跟读');
       final s = book.begin(Plan.presets()[2], 0, 0, null);
@@ -38,6 +44,7 @@ void main() {
       await book.write();
       final backup = book.export();
       await book.switchStudent('小明');
+      expect(book.words.single.text, 'Hello');
       expect(book.saved, null);
       expect(book.hard, isEmpty);
       await book.restore(backup);
