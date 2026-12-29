@@ -1,0 +1,937 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/audio/audio_player_service.dart';
+import '../../core/storage/audio_library.dart';
+import '../../core/utils/format_utils.dart';
+import '../../models/audio_file.dart';
+import '../../models/sentence.dart';
+import 'journal.dart';
+import 'plan.dart';
+import 'training.dart';
+
+const modes = ['听示范', '跟随原音', '听后复述', '独立朗读'];
+const prompts = ['全文', '挖空', '首字母', '隐藏'];
+const units = ['逐句', '意群再整句', '原音连播'];
+const reviews = ['不连读', '分组连读', '累积连读'];
+
+Future<void> openStudio(
+  BuildContext context,
+  AudioFile file,
+  List<Sentence> lines,
+  int current,
+) async {
+  final book = Lesson(file, lines, await SharedPreferences.getInstance());
+  if (context.mounted) {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => Studio(book, current)),
+    );
+  }
+}
+
+class Studio extends StatefulWidget {
+  final Lesson lesson;
+  final int current;
+  const Studio(this.lesson, this.current, {super.key});
+  @override
+  State<Studio> createState() => _StudioState();
+}
+
+class _StudioState extends State<Studio> {
+  Lesson get book => widget.lesson;
+  late Plan plan = book.selected.copy();
+  int first = 0;
+  late int last = book.lines.length - 1;
+  bool busy = false;
+  void info(String s) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
+    }
+  }
+
+  Future<void> guard(Future<void> Function() action) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await action();
+    } catch (e) {
+      info('操作失败 $e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<String?> name(String title) async {
+    var text = '';
+    return showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          autofocus: true,
+          maxLength: 30,
+          onChanged: (v) => text = v.trim(),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (text.isNotEmpty) Navigator.pop(c, text);
+            },
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> run({
+    bool resume = false,
+    Set<int>? only,
+    Plan? override,
+  }) async {
+    final selected = override ?? plan;
+    if (!resume && selected.unit == UnitKind.phrase && book.phrases.isEmpty) {
+      info('请先导入意群时间轴');
+      return;
+    }
+    final audio = AudioPlayerService();
+    Training? training;
+    try {
+      await audio.setUrl(await AudioLibrary.resolve(book.file.audioUri));
+      if (!mounted) return;
+      final setup = resume
+          ? book.saved!
+          : book.begin(
+              selected,
+              only == null ? first : 0,
+              only == null ? last : book.lines.length - 1,
+              only,
+            );
+      final progress = Progress.parse(setup['progress']);
+      training = Training(
+        audio,
+        book.lines,
+        Plan.parse(setup['plan']),
+        book.buildClips(setup),
+        book.records,
+        progress,
+        () {
+          setup['progress'] = progress.toJson();
+          unawaited(
+            book.write().catchError((Object e) {
+              info('保存进度失败 $e');
+            }),
+          );
+        },
+      );
+      final task = training;
+      final result = await Navigator.push<String>(
+        context,
+        MaterialPageRoute(builder: (_) => PracticeView(task, book.words)),
+      );
+      await task.close();
+      if (!mounted) return;
+      if (result == 'hard') {
+        await run(only: book.hard, override: Plan.presets()[1]);
+      }
+      if (result == 'all') {
+        first = 0;
+        last = book.lines.length - 1;
+        await run(
+          override: Plan.presets()[4]
+            ..rounds = [const Round(Practice.shadow, 1)],
+        );
+      }
+    } finally {
+      if (training == null) {
+        await audio.dispose();
+      } else {
+        await training.close();
+        training.dispose();
+      }
+    }
+  }
+
+  Future<void> manage(String action) async {
+    switch (action) {
+      case '新建学生':
+        final n = await name(action);
+        if (n != null) {
+          await book.switchStudent(n);
+          plan = book.selected.copy();
+        }
+      case '保存方案':
+        final n = await name('方案名称');
+        if (n != null) {
+          plan.name = n;
+          await book.savePlan(plan, '自定义');
+          info('方案已保存');
+        }
+      case '设为文件夹默认':
+      case '设为学生默认':
+        await book.savePlan(plan, action.contains('文件夹') ? '文件夹' : '学生');
+        info('已保存，未单独设置的教材会使用此方案');
+      case '导出本课记录':
+        final bytes = Uint8List.fromList(utf8.encode(book.export()));
+        final path = await FilePicker.platform.saveFile(
+          fileName: 'shadow.json',
+          bytes: bytes,
+        );
+        if (path != null && !Platform.isAndroid && !Platform.isIOS) {
+          await File(path).writeAsBytes(bytes);
+        }
+      case '恢复本课记录':
+      case '导入时间轴':
+        final pick = await FilePicker.platform.pickFiles();
+        if (pick == null || !mounted) return;
+        final raw = await File(pick.files.single.path!).readAsString();
+        if (action == '恢复本课记录') {
+          if (!mounted) return;
+          final ok = await showDialog<bool>(
+            context: context,
+            builder: (c) => AlertDialog(
+              title: const Text('覆盖当前学生的本课记录？'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(c, false),
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(c, true),
+                  child: const Text('恢复'),
+                ),
+              ],
+            ),
+          );
+          if (ok != true) return;
+          await book.restore(raw);
+          plan = book.selected.copy();
+        } else {
+          final data = jsonDecode(raw) as Map;
+          if (!data.containsKey('words') && !data.containsKey('phrases')) {
+            throw const FormatException('需要 words 或 phrases');
+          }
+          final words = Cue.parse(data['words'] ?? []),
+              phrases = Cue.parse(data['phrases'] ?? []);
+          if (phrases.any(
+            (p) => !book.lines.any(
+              (l) => l.startTimeMs <= p.start && l.endTimeMs >= p.end,
+            ),
+          )) {
+            throw const FormatException('意群需在某一句的时间范围内');
+          }
+          if (data.containsKey('words')) book.words = words;
+          if (data.containsKey('phrases')) book.phrases = phrases;
+          await book.write();
+        }
+        info('导入完成');
+    }
+  }
+
+  Widget choose<T>(
+    T value,
+    Iterable<T> choices,
+    String Function(T) label,
+    void Function(T) change,
+  ) => DropdownButton<T>(
+    value: value,
+    items: [
+      for (final c in choices)
+        DropdownMenuItem(value: c, child: Text(label(c))),
+    ],
+    onChanged: (v) {
+      if (v != null) setState(() => change(v));
+    },
+  );
+  Widget number(
+    String title,
+    int v,
+    int min,
+    int max,
+    ValueChanged<int> set, {
+    int step = 1,
+    String suffix = '',
+  }) => Row(
+    children: [
+      Expanded(child: Text(title)),
+      IconButton(
+        onPressed: v <= min
+            ? null
+            : () => setState(() => set((v - step).clamp(min, max))),
+        icon: const Icon(Icons.remove),
+      ),
+      Text('$v$suffix'),
+      IconButton(
+        onPressed: v >= max
+            ? null
+            : () => setState(() => set((v + step).clamp(min, max))),
+        icon: const Icon(Icons.add),
+      ),
+    ],
+  );
+  Widget toggle(String title, bool v, ValueChanged<bool> set) => SwitchListTile(
+    contentPadding: EdgeInsets.zero,
+    title: Text(title),
+    value: v,
+    onChanged: (v) => setState(() => set(v)),
+  );
+  Widget roundEditor(int i) {
+    final r = plan.rounds[i];
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Wrap(
+          spacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text('第 ${i + 1} 遍'),
+            choose(
+              r.practice,
+              Practice.values,
+              (v) => modes[v.index],
+              (v) => plan.rounds[i] = Round(v, r.speed, r.prompt),
+            ),
+            choose(
+              r.speed,
+              speeds,
+              (v) => '$v×',
+              (v) => plan.rounds[i] = Round(r.practice, v, r.prompt),
+            ),
+            choose(
+              r.prompt,
+              Prompt.values,
+              (v) => prompts[v.index],
+              (v) => plan.rounds[i] = Round(r.practice, r.speed, v),
+            ),
+            IconButton(
+              tooltip: '移除此轮',
+              onPressed: plan.rounds.length == 1
+                  ? null
+                  : () => setState(() => plan.rounds.removeAt(i)),
+              icon: const Icon(Icons.remove_circle_outline),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final checkpoint = book.saved;
+    final theme = Theme.of(context);
+    final resumes =
+        checkpoint != null && checkpoint['progress']['phase'] != 'done';
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('影子跟读'),
+        actions: [
+          PopupMenuButton<String>(
+            enabled: !busy,
+            onSelected: (v) => guard(() => manage(v)),
+            itemBuilder: (_) => [
+              for (final s in [
+                '保存方案',
+                '设为学生默认',
+                if (book.file.folderId != null) '设为文件夹默认',
+                '新建学生',
+                '导入时间轴',
+                '导出本课记录',
+                '恢复本课记录',
+              ])
+                PopupMenuItem(value: s, child: Text(s)),
+            ],
+          ),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: FilledButton.icon(
+            onPressed: busy ? null : () => guard(() => run()),
+            icon: const Icon(Icons.play_arrow),
+            label: Text(
+              busy
+                  ? '正在准备…'
+                  : resumes
+                  ? '重新开始训练'
+                  : '开始跟读',
+            ),
+          ),
+        ),
+      ),
+      body: AbsorbPointer(
+        absorbing: busy,
+        child: ListView(
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          children: [
+            Text(book.file.fileName, style: theme.textTheme.titleLarge),
+            Wrap(
+              spacing: 14,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Icon(Icons.person_outline),
+                choose(
+                  book.student,
+                  book.students,
+                  (v) => v,
+                  (v) => guard(() async {
+                    await book.switchStudent(v);
+                    plan = book.selected.copy();
+                  }),
+                ),
+                Text(
+                  '${book.lines.length} 句 · ${book.records.values.where((r) => r.mastered).length} 已掌握',
+                ),
+              ],
+            ),
+            if (resumes)
+              FilledButton.tonalIcon(
+                onPressed: () => guard(() => run(resume: true)),
+                icon: const Icon(Icons.play_circle_outline),
+                label: Text('继续上次训练 · ${checkpoint['plan']['name']}'),
+              ),
+            const SizedBox(height: 12),
+            Text('选择训练方案', style: theme.textTheme.titleMedium),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final p in [...Plan.presets(), ...book.custom.values])
+                  ChoiceChip(
+                    label: Text(p.name),
+                    selected: plan.name == p.name,
+                    onSelected: (_) => setState(() => plan = p.copy()),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 14,
+              children: [
+                choose(
+                  plan.unit,
+                  UnitKind.values,
+                  (v) => units[v.index],
+                  (v) => plan.unit = v,
+                ),
+                if (plan.unit != UnitKind.passage)
+                  choose(
+                    plan.review,
+                    Review.values,
+                    (v) => reviews[v.index],
+                    (v) => plan.review = v,
+                  ),
+              ],
+            ),
+            if (plan.unit == UnitKind.phrase)
+              Text('已载入 ${book.phrases.length} 个意群，右上角可导入时间轴'),
+            if (plan.review != Review.none && plan.unit != UnitKind.passage)
+              number('每组句数', plan.groupSize, 2, 10, (v) => plan.groupSize = v),
+            for (int i = 0; i < plan.rounds.length; i++) roundEditor(i),
+            TextButton.icon(
+              onPressed: plan.rounds.length >= 20
+                  ? null
+                  : () => setState(() => plan.rounds.add(plan.rounds.last)),
+              icon: const Icon(Icons.add),
+              label: const Text('再加一遍'),
+            ),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: Text('第 ${first + 1} 至 ${last + 1} 句 · ${plan.cycles} 轮'),
+              children: [
+                if (book.lines.length > 1)
+                  RangeSlider(
+                    min: 1,
+                    max: book.lines.length.toDouble(),
+                    divisions: book.lines.length - 1,
+                    values: RangeValues(first + 1.0, last + 1.0),
+                    onChanged: (v) => setState(() {
+                      first = v.start.round() - 1;
+                      last = v.end.round() - 1;
+                    }),
+                  ),
+                number('起点', first + 1, 1, last + 1, (v) => first = v - 1),
+                number(
+                  '终点',
+                  last + 1,
+                  first + 1,
+                  book.lines.length,
+                  (v) => last = v - 1,
+                ),
+                Wrap(
+                  children: [
+                    TextButton(
+                      onPressed: () =>
+                          setState(() => first = last = widget.current),
+                      child: const Text('仅当前句'),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() {
+                        first = 0;
+                        last = book.lines.length - 1;
+                      }),
+                      child: const Text('选全文'),
+                    ),
+                  ],
+                ),
+                number('区间循环', plan.cycles, 1, 10, (v) => plan.cycles = v),
+                toggle('开始前先听选段原音', plan.intro, (v) => plan.intro = v),
+                toggle('结束后连读选段', plan.finale, (v) => plan.finale = v),
+              ],
+            ),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('节奏与句子边界'),
+              children: [
+                number(
+                  '准备',
+                  plan.ready,
+                  0,
+                  5000,
+                  (v) => plan.ready = v,
+                  step: 100,
+                  suffix: ' ms',
+                ),
+                number(
+                  '跟读收尾',
+                  plan.tail,
+                  0,
+                  5000,
+                  (v) => plan.tail = v,
+                  step: 100,
+                  suffix: ' ms',
+                ),
+                number(
+                  '切换下句',
+                  plan.gap,
+                  0,
+                  5000,
+                  (v) => plan.gap = v,
+                  step: 100,
+                  suffix: ' ms',
+                ),
+                number(
+                  '句首提前',
+                  plan.lead,
+                  0,
+                  1000,
+                  (v) => plan.lead = v,
+                  step: 50,
+                  suffix: ' ms',
+                ),
+                number(
+                  '句尾延长',
+                  plan.pad,
+                  0,
+                  1000,
+                  (v) => plan.pad = v,
+                  step: 50,
+                  suffix: ' ms',
+                ),
+                toggle('训练时屏幕常亮', plan.awake, (v) => plan.awake = v),
+              ],
+            ),
+            if (book.hard.isNotEmpty)
+              OutlinedButton(
+                onPressed: () => guard(() => run(only: book.hard)),
+                child: Text('强化练习 · ${book.hard.length} 个难句'),
+              ),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('本课学习记录'),
+              children: [
+                for (final i in book.records.keys.toList()..sort())
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('${i + 1}. ${book.lines[i].text}'),
+                    subtitle: Text(
+                      '完成 ${book.records[i]!.count} 遍 · 加练 ${book.records[i]!.extra} 次 · 最高 ${book.records[i]!.fastest}×\n${book.records[i]!.mastered ? '已掌握' : '练习中'} · 脱稿 ${book.records[i]!.hidden} 遍',
+                    ),
+                    trailing: IconButton(
+                      tooltip: '需要强化',
+                      icon: Icon(
+                        book.records[i]!.hard ? Icons.star : Icons.star_border,
+                      ),
+                      onPressed: () => guard(() async {
+                        final r = book.records[i]!;
+                        r.hard = !r.hard;
+                        if (r.hard) r.mastered = false;
+                        await book.write();
+                      }),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class PracticeView extends StatefulWidget {
+  final Training task;
+  final List<Cue> words;
+  const PracticeView(this.task, this.words, {super.key});
+  @override
+  State<PracticeView> createState() => _PracticeViewState();
+}
+
+class _PracticeViewState extends State<PracticeView>
+    with WidgetsBindingObserver {
+  Training get t => widget.task;
+  bool reveal = false, controls = true;
+  Prompt? overridePrompt;
+  static const device = MethodChannel('srt_player/training');
+  bool awake = false;
+  Future<void> screen(bool on) async {
+    if (awake == on || !(Platform.isIOS || Platform.isAndroid)) return;
+    awake = on;
+    try {
+      await device.invokeMethod('awake', on);
+    } on PlatformException catch (e) {
+      debugPrint('$e');
+    } on MissingPluginException {
+      debugPrint('常亮不可用');
+    }
+  }
+
+  void changed() {
+    screen(t.plan.awake && t.running);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    t.addListener(changed);
+    t.resume();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      reveal = false;
+      t.pause();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    t.removeListener(changed);
+    screen(false);
+    t.pause();
+    super.dispose();
+  }
+
+  Widget caption(String text, Prompt prompt, TextStyle style) {
+    if (prompt != Prompt.full || widget.words.isEmpty) {
+      return Text(
+        masked(text, prompt),
+        textAlign: TextAlign.center,
+        style: style,
+      );
+    }
+    final line = t.lines[t.sentence];
+    final cues = widget.words.where(
+      (w) =>
+          w.start >= max(line.startTimeMs, t.clip.start) &&
+          w.start < min(line.endTimeMs, t.clip.end),
+    );
+    final spans = <TextSpan>[];
+    var cursor = 0;
+    for (final w in cues) {
+      final start = text.indexOf(w.text, cursor);
+      if (start < 0) continue;
+      final active = w.start <= t.position && t.position < w.end;
+      final colors = Theme.of(context).colorScheme;
+      spans.add(TextSpan(text: text.substring(cursor, start)));
+      spans.add(
+        TextSpan(
+          text: w.text,
+          style: active
+              ? TextStyle(
+                  backgroundColor: colors.primary,
+                  color: colors.onPrimary,
+                )
+              : w.end <= t.position
+              ? TextStyle(color: colors.outline)
+              : null,
+        ),
+      );
+      cursor = start + w.text.length;
+    }
+    spans.add(TextSpan(text: text.substring(cursor)));
+    return Text.rich(
+      TextSpan(children: spans),
+      textAlign: TextAlign.center,
+      style: style,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: t,
+    builder: (context, _) {
+      final p = t.p, c = t.clip, theme = Theme.of(context);
+      final i = t.sentence;
+      final prompt = reveal ? Prompt.full : overridePrompt ?? c.rule.prompt;
+      final stats = t.records[i];
+      final waiting = p.phase != Phase.audio;
+      final label = switch (p.phase) {
+        Phase.ready => '准备',
+        Phase.tail => '收尾',
+        Phase.answer => '自己读',
+        Phase.gap => '下一句',
+        _ => c.label ?? modes[c.rule.practice.index],
+      };
+      final counter =
+          c.label ??
+          '${c.phrase == null ? '' : '意群 · '}第 ${c.round + 1}/${t.plan.rounds.length} 遍';
+      if (t.done) {
+        final completed = <int>{
+          for (final k in p.finished)
+            if (!t.clips[k].review &&
+                t.clips[k].phrase == null &&
+                t.clips[k].round == t.plan.rounds.length - 1)
+              for (int j = t.clips[k].first; j <= t.clips[k].last; j++) j,
+        };
+        return Scaffold(
+          appBar: AppBar(title: const Text('训练小结')),
+          body: SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.all(32),
+              children: [
+                Icon(
+                  Icons.task_alt,
+                  size: 68,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  formatDuration(t.elapsed),
+                  style: theme.textTheme.displaySmall,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 24),
+                for (final row in [
+                  ('完成句子', completed.length),
+                  ('完成遍数（含加练）', t.roundCount),
+                  ('原速及以上', p.normal.length),
+                  ('脱稿练习', p.hidden.length),
+                  ('本课难句', t.records.values.where((r) => r.hard).length),
+                ])
+                  ListTile(
+                    title: Text(row.$1),
+                    trailing: Text(
+                      '${row.$2}',
+                      style: theme.textTheme.titleLarge,
+                    ),
+                  ),
+                const Text('按完成的训练片段统计，掌握程度由你自己判断。'),
+                const SizedBox(height: 20),
+                if (t.records.values.any((r) => r.hard))
+                  FilledButton(
+                    onPressed: () => Navigator.pop(context, 'hard'),
+                    child: const Text('强化难句'),
+                  ),
+                OutlinedButton(
+                  onPressed: () => Navigator.pop(context, 'all'),
+                  child: const Text('全文原速跟读'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('完成并返回'),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+      return Scaffold(
+        appBar: AppBar(
+          title: Text('第 ${i + 1} / ${t.lines.length} 句'),
+          actions: [
+            IconButton(
+              tooltip: '标记难句',
+              onPressed: () => t.toggleHard(i),
+              icon: Icon(stats?.hard == true ? Icons.star : Icons.star_outline),
+            ),
+            IconButton(
+              tooltip: '显示或隐藏控制栏',
+              onPressed: () => setState(() => controls = !controls),
+              icon: Icon(controls ? Icons.fullscreen : Icons.fullscreen_exit),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          child: Column(
+            children: [
+              LinearProgressIndicator(value: p.cursor / t.clips.length),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, box) => SingleChildScrollView(
+                    key: ValueKey((i, c.phrase)),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: box.maxHeight),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 24,
+                          vertical: 14,
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              '${p.repeat ? '加练 · ' : ''}$counter   ·   ${c.rule.speed}×${t.plan.cycles > 1 ? '   ·   第 ${c.cycle + 1} 轮' : ''}',
+                              style: theme.textTheme.titleMedium,
+                            ),
+                            if (prompt == Prompt.full && i > 0)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 20),
+                                child: Text(
+                                  t.lines[i - 1].text,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: theme.colorScheme.outline,
+                                  ),
+                                ),
+                              ),
+                            const SizedBox(height: 20),
+                            caption(
+                              c.phrase ?? t.lines[i].text,
+                              prompt,
+                              theme.textTheme.headlineMedium!.copyWith(
+                                fontWeight: FontWeight.w600,
+                                height: 1.4,
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                            if (prompt == Prompt.full && i + 1 < t.lines.length)
+                              Text(
+                                t.lines[i + 1].text,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: theme.colorScheme.outline,
+                                ),
+                              ),
+                            const SizedBox(height: 18),
+                            TextButton(
+                              onPressed: waiting && t.running
+                                  ? t.skipWait
+                                  : null,
+                              child: Text(
+                                !t.running
+                                    ? '已暂停'
+                                    : waiting
+                                    ? '$label  ${(p.remaining / 1000).toStringAsFixed(1)} s · 跳过'
+                                    : label,
+                                style: TextStyle(
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                            ),
+                            if (t.error != null)
+                              Text(
+                                t.error!,
+                                style: TextStyle(
+                                  color: theme.colorScheme.error,
+                                ),
+                              ),
+                            if (controls)
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                spacing: 8,
+                                children: [
+                                  OutlinedButton(
+                                    onPressed: t.again,
+                                    child: const Text('再来一次'),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: () => t.restart(),
+                                    child: const Text('重练本句'),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: t.master,
+                                    child: const Text('已掌握'),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (controls) ...[
+                LinearProgressIndicator(value: p.offset / c.length),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    PopupMenuButton<int>(
+                      tooltip: '字幕提示',
+                      icon: const Icon(Icons.subtitles_outlined),
+                      onSelected: (v) => setState(
+                        () => overridePrompt = v < 0 ? null : Prompt.values[v],
+                      ),
+                      itemBuilder: (_) => [
+                        const PopupMenuItem(value: -1, child: Text('跟随方案')),
+                        for (final q in Prompt.values)
+                          PopupMenuItem(
+                            value: q.index,
+                            child: Text(prompts[q.index]),
+                          ),
+                      ],
+                    ),
+                    IconButton(
+                      tooltip: '上一句',
+                      onPressed: () => t.restart(previous: true),
+                      icon: const Icon(Icons.skip_previous),
+                    ),
+                    IconButton.filled(
+                      tooltip: t.running ? '暂停' : '继续',
+                      iconSize: 36,
+                      onPressed: t.running ? t.pause : t.resume,
+                      icon: Icon(t.running ? Icons.pause : Icons.play_arrow),
+                    ),
+                    IconButton(
+                      tooltip: '下一句',
+                      onPressed: t.next,
+                      icon: const Icon(Icons.skip_next),
+                    ),
+                    Listener(
+                      onPointerDown: (_) => setState(() => reveal = true),
+                      onPointerUp: (_) => setState(() => reveal = false),
+                      onPointerCancel: (_) => setState(() => reveal = false),
+                      child: const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: Text('按住看原文'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}

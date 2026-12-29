@@ -8,6 +8,12 @@ class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
                       options connectionOptions: UIScene.ConnectionOptions) {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
     guard let root = window?.rootViewController as? FlutterViewController else { return }
+    let training = FlutterMethodChannel(name: "srt_player/training", binaryMessenger: root.binaryMessenger)
+    training.setMethodCallHandler { call, reply in
+      guard call.method == "awake" else { reply(FlutterMethodNotImplemented); return }
+      UIApplication.shared.isIdleTimerDisabled = call.arguments as? Bool ?? false
+      reply(nil)
+    }
     let channel = FlutterMethodChannel(name: "srt_player/folders", binaryMessenger: root.binaryMessenger)
     channel.setMethodCallHandler { [weak self, weak root] call, reply in
       guard call.method == "pick" else { reply(FlutterMethodNotImplemented); return }

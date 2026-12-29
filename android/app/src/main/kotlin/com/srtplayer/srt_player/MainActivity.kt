@@ -17,6 +17,13 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "srt_player/training")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "awake") {
+                    window.decorView.keepScreenOn = call.arguments == true
+                    result.success(null)
+                } else result.notImplemented()
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "srt_player/folders")
             .setMethodCallHandler { call, result ->
                 when {

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import '../../../models/sentence.dart';
+import '../../../providers/app_providers.dart';
+import '../../shadow/studio.dart';
 import 'package:go_router/go_router.dart';
 import '../domain/player_notifier.dart';
 import 'sentence_card.dart';
@@ -47,7 +49,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     });
     // 监听当前句子索引变化，自动滚动
     ref.listenManual(playerProvider, (prev, next) {
-      final idx = next.value?.currentSentenceIndex ?? -1;
+      final idx = next.valueOrNull?.currentSentenceIndex ?? -1;
       if (idx >= 0 && idx != _lastSentenceIndex) {
         _lastSentenceIndex = idx;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -82,7 +84,30 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final notifier = ref.read(playerProvider.notifier);
 
     return Scaffold(
-      appBar: AppBar(title: Text(playerAsync.value?.fileName ?? '')),
+      appBar: AppBar(
+        title: Text(playerAsync.valueOrNull?.fileName ?? ''),
+        actions: [
+          if (playerAsync.valueOrNull?.currentSentence != null)
+            FilledButton.tonalIcon(
+              icon: const Icon(Icons.record_voice_over),
+              label: const Text('跟读'),
+              onPressed: () async {
+                final player = playerAsync.requireValue;
+                final repo = ref.read(audioFileRepositoryProvider);
+                await notifier.pause();
+                final file = await repo.getById(player.audioFileId);
+                if (context.mounted && file != null) {
+                  await openStudio(
+                    context,
+                    file,
+                    player.sentences,
+                    player.currentSentenceIndex,
+                  );
+                }
+              },
+            ),
+        ],
+      ),
       body: playerAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('加载失败：$e')),

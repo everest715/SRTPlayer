@@ -1,0 +1,86 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:srt_player/features/shadow/studio.dart';
+import 'package:srt_player/features/shadow/journal.dart';
+import 'package:srt_player/features/shadow/plan.dart';
+import 'package:srt_player/features/shadow/training.dart';
+import 'package:srt_player/models/audio_file.dart';
+import 'package:srt_player/models/sentence.dart';
+import 'training_test.dart' show Engine;
+
+void main() {
+  final lines = [
+    Sentence(
+      audioFileId: 1,
+      index: 1,
+      startTimeMs: 0,
+      endTimeMs: 1000,
+      text: 'Hello world',
+    ),
+  ];
+  testWidgets('narrow screen supports plan choice and custom rounds', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final book = Lesson(
+      AudioFile(
+        id: 1,
+        fileName: 'Lesson',
+        audioUri: 'file',
+        createdAt: DateTime.now(),
+      ),
+      lines,
+      await SharedPreferences.getInstance(),
+    );
+    await tester.binding.setSurfaceSize(const Size(320, 660));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: Studio(book, 0)));
+    await tester.tap(find.text('脱稿挑战'));
+    await tester.pumpAndSettle();
+    expect(find.text('第 2 遍'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('再加一遍'), 180);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('再加一遍'));
+    await tester.pumpAndSettle();
+    expect(find.text('第 3 遍'), findsOneWidget);
+  });
+  testWidgets(
+    'hidden prompt only reveals on hold; shows summary after completion',
+    (tester) async {
+      final engine = Engine(),
+          plan = Plan(
+            '脱稿',
+            [const Round(Practice.shadow, 1, Prompt.hidden)],
+            ready: 0,
+            tail: 0,
+          );
+      final task = Training(
+        engine,
+        lines,
+        plan,
+        schedule(lines, plan),
+        {},
+        Progress(),
+        () {},
+      );
+      await tester.pumpWidget(MaterialApp(home: PracticeView(task, [])));
+      await tester.pump();
+      expect(find.text('Hello world'), findsNothing);
+      final finger = await tester.startGesture(
+        tester.getCenter(find.text('按住看原文')),
+      );
+      await tester.pump();
+      expect(find.text('Hello world'), findsOneWidget);
+      await finger.up();
+      await tester.pump();
+      expect(find.text('Hello world'), findsNothing);
+      engine.end.add(null);
+      await tester.pumpAndSettle();
+      expect(find.text('训练小结'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await task.close();
+      task.dispose();
+    },
+  );
+}
