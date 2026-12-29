@@ -120,7 +120,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           PopupMenuButton<String>(
             onSelected: (value) {
               if (value == 'batch') {
-                context.go('/batch-import');
+                context.push('/batch-import');
               } else if (value == 'new_folder') {
                 _createFolder();
               }

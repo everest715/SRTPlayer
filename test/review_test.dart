@@ -1,3 +1,5 @@
+import 'package:srt_player/core/router/app_router.dart';
+import 'package:srt_player/app.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -262,6 +264,28 @@ void main() {
     addTearDown(() => t.binding.setSurfaceSize(null));
     await page(t);
     expect(t.takeException(), isNull);
+  });
+  testWidgets('B13 batch page returns to home', (t) async {
+    final scope = ProviderContainer(
+      overrides: [
+        folderListProvider.overrideWith((ref) async => []),
+        audioFileListProvider.overrideWith((ref) async => []),
+      ],
+    );
+    addTearDown(scope.dispose);
+    await t.pumpWidget(
+      UncontrolledProviderScope(container: scope, child: const SrtPlayerApp()),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byIcon(Icons.more_vert));
+    await t.pumpAndSettle();
+    await t.tap(find.text('批量导入'));
+    await t.pumpAndSettle();
+    expect(find.text('选择文件夹'), findsOneWidget);
+    expect(appRouter.canPop(), isTrue);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text('选择文件夹'), findsNothing);
   });
   test(
     'natural completion advances, manual loop repeats, disabling continuous stops',

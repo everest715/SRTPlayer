@@ -90,7 +90,7 @@ class _BatchImportScreenState extends ConsumerState<BatchImportScreen> {
         if (importResult.errors.isNotEmpty) {
           _showErrorDialog(importResult.errors);
         } else {
-          context.go('/');
+          context.pop();
         }
       }
     } catch (e) {
@@ -117,7 +117,7 @@ class _BatchImportScreenState extends ConsumerState<BatchImportScreen> {
           TextButton(
             onPressed: () {
               Navigator.pop(ctx);
-              context.go('/');
+              context.pop();
             },
             child: const Text('确定'),
           ),
