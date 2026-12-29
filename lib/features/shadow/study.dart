@@ -116,12 +116,16 @@ List<StudyBatch> batches(List<StudyLine> selection, String title, Plan plan) {
 }
 
 // The regular lesson checkpoint and selected preset are never replaced by a queue.
-Future<int> playBatches(BuildContext context, List<StudyBatch> queue) async {
+Future<int> playBatches(
+  BuildContext context,
+  List<StudyBatch> queue, {
+  AudioPlayerService Function() createAudio = AudioPlayerService.new,
+}) async {
   int completed = 0;
   for (final (n, batch) in queue.indexed) {
     if (!context.mounted || ModalRoute.of(context)?.isCurrent != true) break;
     final book = batch.book;
-    final audio = AudioPlayerService();
+    final audio = createAudio();
     Training? task;
     Future<void> pending = Future.value();
     Object? saveError;

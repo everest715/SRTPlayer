@@ -1,3 +1,4 @@
+import 'training_test.dart' show Engine;
 import 'package:srt_player/features/shadow/today.dart';
 import 'package:flutter/material.dart';
 import 'package:srt_player/features/shadow/revision.dart';
@@ -9,6 +10,11 @@ import 'package:srt_player/features/shadow/plan.dart';
 import 'package:srt_player/features/shadow/journal.dart';
 import 'package:srt_player/models/audio_file.dart';
 import 'package:srt_player/models/sentence.dart';
+
+class QueueEngine extends Engine {
+  @override
+  Future<void> setUrl(String path) async {}
+}
 
 void main() {
   late List<Lesson> books;
@@ -179,6 +185,60 @@ void main() {
       remaining.checkpoint(restored..elapsed += 150);
       expect(a.historyMs, 2500);
       expect(hard.resume().elapsed, 50);
+    },
+  );
+  testWidgets(
+    'automatically advances across files and closes each audio session',
+    (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final engines = <QueueEngine>[];
+      final plan = Plan(
+        '练习',
+        [const Round(Practice.shadow, 1)],
+        ready: 0,
+        tail: 0,
+      );
+      final queue = [
+        for (final b in books) StudyBatch(b, {1}, '连续练习', plan),
+      ];
+      int? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (ctx) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  result = await playBatches(
+                    ctx,
+                    queue,
+                    createAudio: () {
+                      final e = QueueEngine();
+                      engines.add(e);
+                      return e;
+                    },
+                  );
+                },
+                child: const Text('开始'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('开始'));
+      await tester.pumpAndSettle();
+      for (int i = 0; i < 2; i++) {
+        expect(find.textContaining('连续练习 · ${i + 1}/2'), findsOneWidget);
+        expect(engines[i].played, [900]);
+        engines[i].end.add(null);
+        await tester.pumpAndSettle();
+        await tester.pumpAndSettle();
+        expect(engines[i].end.isClosed, true);
+      }
+      expect(result, 2);
+      for (final b in books) {
+        b.load();
+        expect(b.records[1]?.practiceDay, calendarDay(DateTime.now()));
+      }
     },
   );
 }
