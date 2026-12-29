@@ -26,10 +26,14 @@ class WordTooltip extends ConsumerWidget {
               const SizedBox(height: 4),
               noteAsync.when(
                 loading: () => const SizedBox(
-                  width: 16, height: 16,
+                  width: 16,
+                  height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 ),
-                error: (e, _) => Text('查询失败', style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                error: (e, _) => Text(
+                  '查询失败',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
                 data: (note) => Text(note?.definition ?? '（无释义）'),
               ),
             ],
@@ -40,10 +44,13 @@ class WordTooltip extends ConsumerWidget {
         word,
         style: TextStyle(
           decoration: TextDecoration.underline,
-          decorationColor: Theme.of(context).colorScheme.primary.withOpacity(0.5),
+          decorationColor: Theme.of(
+            context,
+          ).colorScheme.primary.withValues(alpha: 0.5),
         ),
       ),
-      onOpened: () => ref.read(vocabularyProvider.notifier).lookupWord(sentenceId, word),
+      onOpened: () =>
+          ref.read(vocabularyProvider.notifier).lookupWord(sentenceId, word),
     );
   }
 }

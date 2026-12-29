@@ -32,6 +32,7 @@ class SrtAudioHandler extends BaseAudioHandler with SeekHandler {
     await _player.play();
   }
 
+  @override
   Future<void> setSpeed(double speed) => _player.setSpeed(speed);
 
   @override
