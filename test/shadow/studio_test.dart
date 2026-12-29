@@ -78,6 +78,8 @@ void main() {
       engine.end.add(null);
       await tester.pumpAndSettle();
       expect(find.text('训练小结'), findsOneWidget);
+      expect(task.p.hidden, isEmpty);
+      expect(task.record(0).hidden, 0);
       await tester.pumpWidget(const SizedBox());
       await task.close();
       task.dispose();

@@ -139,4 +139,58 @@ void main() {
     await tick();
     expect(e.played.last, 1000);
   });
+  test('using a hint survives pause and applies to this round only', () async {
+    t.resume();
+    await tick();
+    e.end.add(null);
+    await tick();
+    t.changePrompt(Prompt.initials);
+    t.changePrompt(null);
+    t.pause();
+    expect(Progress.parse(t.p.toJson()).assisted, isTrue);
+    t.resume();
+    await tick();
+    for (int i = 0; i < 3; i++) {
+      e.end.add(null);
+      await tick();
+    }
+    expect(t.p.hidden, {1});
+    expect(t.p.normal, {0, 1});
+  });
+  test(
+    'skipping independent reading and completing a phrase do not credit a sentence',
+    () async {
+      plan.unit = UnitKind.phrase;
+      plan.rounds = [
+        const Round(Practice.shadow, 1, Prompt.hidden),
+        const Round(Practice.echo, 1, Prompt.hidden),
+      ];
+      final task = Training(
+        e,
+        lines,
+        plan,
+        schedule(lines, plan, phrases: [const Cue(0, 500, 'a')]),
+        {},
+        Progress(),
+        () {},
+      );
+      task.resume();
+      await tick();
+      e.end.add(null);
+      await tick();
+      expect(task.roundCount, 1);
+      expect(task.p.normal, isEmpty);
+      e.end.add(null);
+      await tick();
+      expect(task.p.phase, Phase.answer);
+      expect(task.position, 0);
+      task.skipWait();
+      await tick();
+      expect(task.roundCount, 1);
+      expect(task.p.normal, isEmpty);
+      expect(task.clip.phrase, isNull);
+      await task.close();
+      task.dispose();
+    },
+  );
 }

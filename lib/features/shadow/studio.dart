@@ -619,8 +619,7 @@ class PracticeView extends StatefulWidget {
 class _PracticeViewState extends State<PracticeView>
     with WidgetsBindingObserver {
   Training get t => widget.task;
-  bool reveal = false, controls = true;
-  Prompt? overridePrompt;
+  bool controls = true;
   static const device = MethodChannel('srt_player/training');
   bool? media;
   Future<void> publish(bool? playing) async {
@@ -681,7 +680,7 @@ class _PracticeViewState extends State<PracticeView>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) {
-      reveal = false;
+      t.reveal(false);
       t.pause();
     }
   }
@@ -748,7 +747,7 @@ class _PracticeViewState extends State<PracticeView>
     builder: (context, _) {
       final p = t.p, c = t.clip, theme = Theme.of(context);
       final i = t.sentence;
-      final prompt = reveal ? Prompt.full : overridePrompt ?? c.rule.prompt;
+      final prompt = t.prompt;
       final stats = t.records[i];
       final waiting = p.phase != Phase.audio;
       final label = switch (p.phase) {
@@ -831,6 +830,9 @@ class _PracticeViewState extends State<PracticeView>
                 icon: const Icon(Icons.mic_none),
                 onPressed: () async {
                   t.pause();
+                  // The comparison page shows the sentence in full.
+                  t.reveal(true);
+                  t.reveal(false);
                   final line = t.lines[i];
                   await Navigator.push(
                     context,
@@ -971,9 +973,8 @@ class _PracticeViewState extends State<PracticeView>
                     PopupMenuButton<int>(
                       tooltip: '字幕提示',
                       icon: const Icon(Icons.subtitles_outlined),
-                      onSelected: (v) => setState(
-                        () => overridePrompt = v < 0 ? null : Prompt.values[v],
-                      ),
+                      onSelected: (v) =>
+                          t.changePrompt(v < 0 ? null : Prompt.values[v]),
                       itemBuilder: (_) => [
                         const PopupMenuItem(value: -1, child: Text('跟随方案')),
                         for (final q in Prompt.values)
@@ -1000,9 +1001,9 @@ class _PracticeViewState extends State<PracticeView>
                       icon: const Icon(Icons.skip_next),
                     ),
                     Listener(
-                      onPointerDown: (_) => setState(() => reveal = true),
-                      onPointerUp: (_) => setState(() => reveal = false),
-                      onPointerCancel: (_) => setState(() => reveal = false),
+                      onPointerDown: (_) => t.reveal(true),
+                      onPointerUp: (_) => t.reveal(false),
+                      onPointerCancel: (_) => t.reveal(false),
                       child: const Padding(
                         padding: EdgeInsets.all(12),
                         child: Text('按住看原文'),

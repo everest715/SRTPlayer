@@ -37,7 +37,8 @@ class Record {
 class Progress {
   int cursor = 0, offset = 0, remaining = 0, elapsed = 0, bonus = 0;
   Phase phase = Phase.ready;
-  bool repeat = false;
+  bool repeat = false, assisted = false;
+  Prompt? promptOverride;
   final finished = <int>{}, normal = <int>{}, hidden = <int>{};
   Progress();
   Progress.parse(Map m) {
@@ -48,6 +49,10 @@ class Progress {
     bonus = m['bonus'];
     phase = Phase.values.byName(m['phase']);
     repeat = m['repeat'];
+    assisted = m['assisted'] ?? false;
+    if (m['promptOverride'] != null) {
+      promptOverride = Prompt.values.byName(m['promptOverride']);
+    }
     finished.addAll(List<int>.from(m['finished']));
     normal.addAll(List<int>.from(m['normal']));
     hidden.addAll(List<int>.from(m['hidden']));
@@ -60,6 +65,8 @@ class Progress {
     'phase': phase.name,
     'bonus': bonus,
     'repeat': repeat,
+    'assisted': assisted,
+    'promptOverride': promptOverride?.name,
     'finished': finished.toList(),
     'normal': normal.toList(),
     'hidden': hidden.toList(),
@@ -91,6 +98,21 @@ class Training extends ChangeNotifier {
   bool get done => p.phase == Phase.done;
   bool running = false;
   String? error;
+  bool _reveal = false;
+  Prompt get prompt =>
+      _reveal ? Prompt.full : p.promptOverride ?? clip.rule.prompt;
+
+  void changePrompt(Prompt? value) {
+    p.promptOverride = value;
+    _update();
+  }
+
+  void reveal(bool value) {
+    if (_closed || _reveal == value) return;
+    _reveal = value;
+    _update();
+  }
+
   final _clock = Stopwatch();
   int get elapsed => p.elapsed + _clock.elapsedMilliseconds;
   int get position => clip.start + p.offset;
@@ -112,6 +134,9 @@ class Training extends ChangeNotifier {
 
   void _update({bool checkpoint = true}) {
     if (_closed) return;
+    if (prompt != Prompt.hidden && p.phase != Phase.tail && !done) {
+      p.assisted = true;
+    }
     if (checkpoint || elapsed - _lastSave >= 5000) {
       p.elapsed = elapsed;
       _clock.reset();
@@ -178,14 +203,22 @@ class Training extends ChangeNotifier {
     p.remaining = ms;
     _command((_) => audio.pause());
     if (ms <= 0) {
-      skipWait();
+      _completeWait();
       return;
+    }
+    if (phase == Phase.answer) {
+      p.offset =
+          clip.length - (ms * clip.rule.speed).round().clamp(0, clip.length);
     }
     final clock = Stopwatch()..start();
     _timer = Timer.periodic(const Duration(milliseconds: 50), (_) {
       p.remaining = max(0, ms - clock.elapsedMilliseconds);
+      if (phase == Phase.answer) {
+        p.offset = (clip.length - (p.remaining * clip.rule.speed).round())
+            .clamp(0, clip.length);
+      }
       if (p.remaining == 0) {
-        skipWait();
+        _completeWait();
       } else {
         _update(checkpoint: false);
       }
@@ -194,6 +227,14 @@ class Training extends ChangeNotifier {
   }
 
   void skipWait() {
+    if (running && p.phase == Phase.answer) {
+      _advance();
+      return;
+    }
+    _completeWait();
+  }
+
+  void _completeWait() {
     if (!running) return;
     final phase = p.phase;
     if (phase == Phase.audio || done) return;
@@ -262,19 +303,22 @@ class Training extends ChangeNotifier {
     } else {
       p.finished.add(p.cursor);
     }
-    for (int i = c.first; i <= c.last; i++) {
-      final stat = record(i);
-      stat.last = DateTime.now().millisecondsSinceEpoch;
-      stat.count++;
-      stat.fastest = max(stat.fastest, c.rule.speed);
-      if (c.rule.practice != Practice.listen) {
-        if (c.rule.speed >= 1) {
-          stat.normal++;
-          p.normal.add(i);
-        }
-        if (c.rule.prompt == Prompt.hidden) {
-          stat.hidden++;
-          p.hidden.add(i);
+    // Phrase drills count as rounds, but do not complete the parent sentence.
+    if (c.phrase == null) {
+      for (int i = c.first; i <= c.last; i++) {
+        final stat = record(i);
+        stat.last = DateTime.now().millisecondsSinceEpoch;
+        stat.count++;
+        stat.fastest = max(stat.fastest, c.rule.speed);
+        if (c.rule.practice != Practice.listen) {
+          if (c.rule.speed >= 1) {
+            stat.normal++;
+            p.normal.add(i);
+          }
+          if (!p.assisted) {
+            stat.hidden++;
+            p.hidden.add(i);
+          }
         }
       }
     }
@@ -299,6 +343,7 @@ class Training extends ChangeNotifier {
     p.cursor = index;
     p.offset = 0;
     p.repeat = repeat;
+    p.assisted = false;
     running = true;
     error = null;
     _clock.start();
