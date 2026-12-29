@@ -755,8 +755,14 @@ class _StudioState extends State<Studio> {
 class PracticeView extends StatefulWidget {
   final Training task;
   final List<Cue> words;
-  final String? source;
-  const PracticeView(this.task, this.words, {super.key, this.source});
+  final String? source, queueTitle;
+  const PracticeView(
+    this.task,
+    this.words, {
+    super.key,
+    this.source,
+    this.queueTitle,
+  });
   @override
   State<PracticeView> createState() => _PracticeViewState();
 }
@@ -816,6 +822,13 @@ class _PracticeViewState extends State<PracticeView>
   void changed() {
     screen(t.plan.awake && t.running);
     publish(t.done ? null : t.running);
+    if (t.done && widget.queueTitle != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.pop(context, 'next');
+        }
+      });
+    }
   }
 
   @override
@@ -915,6 +928,9 @@ class _PracticeViewState extends State<PracticeView>
           ? '无限跟读 · 已练 ${p.loops} 遍'
           : c.label ??
                 '${c.phrase == null ? '' : '意群 · '}第 ${c.round + 1}/${t.plan.rounds.length} 遍';
+      if (t.done && widget.queueTitle != null) {
+        return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      }
       if (t.done) {
         return Scaffold(
           appBar: AppBar(title: const Text('训练小结')),
@@ -1013,6 +1029,12 @@ class _PracticeViewState extends State<PracticeView>
         body: SafeArea(
           child: Column(
             children: [
+              if (widget.queueTitle != null)
+                Text(
+                  widget.queueTitle!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               LinearProgressIndicator(value: p.cursor / t.clips.length),
               Expanded(
                 child: LayoutBuilder(

@@ -1,3 +1,4 @@
+import '../../shadow/study.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -125,6 +126,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       appBar: AppBar(
         title: const Text('逐句复读播放器'),
         actions: [
+          IconButton(
+            tooltip: '难句本',
+            icon: const Icon(Icons.star_outline),
+            onPressed: () async {
+              try {
+                final books = await loadBooks(
+                  ref.read(audioFileRepositoryProvider),
+                  ref.read(sentenceRepositoryProvider),
+                );
+                if (!context.mounted ||
+                    ModalRoute.of(context)?.isCurrent != true) {
+                  return;
+                }
+                if (books.isEmpty) {
+                  Fluttertoast.showToast(msg: '请先导入教材');
+                  return;
+                }
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => HardBook(books)),
+                );
+              } catch (e) {
+                Fluttertoast.showToast(msg: '读取难句失败 $e');
+              }
+            },
+          ),
           PopupMenuButton<String>(
             onSelected: (value) {
               if (value == 'batch') {

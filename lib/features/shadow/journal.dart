@@ -56,7 +56,7 @@ class Lesson {
   List<Cue> words = [], phrases = [];
   int historyMs = 0;
   Map<String, DailyTotals> daily = {};
-  Map? saved;
+  Map? saved, queue;
   Map<String, Plan> custom = {};
   late Plan selected;
   Set<int> get hard => records.keys.where((i) => records[i]!.hard).toSet();
@@ -76,6 +76,7 @@ class Lesson {
     words = [];
     phrases = [];
     saved = null;
+    queue = null;
     historyMs = 0;
     daily = {};
     final fallback =
@@ -85,6 +86,7 @@ class Lesson {
         : Plan.parse(jsonDecode(fallback));
     if (raw['lesson'] == signature) {
       _apply(raw);
+      queue = raw['queue'] as Map?;
     } else {
       final rawCues = prefs.getString('shadow.media.words.${file.id}');
       if (rawCues != null) {
@@ -212,9 +214,11 @@ class Lesson {
     selected = selectedPlan;
     records = next;
     saved = checkpoint;
+    queue = null;
   }
 
-  String export() => jsonEncode({
+  String export({bool local = false}) => jsonEncode({
+    if (local && queue != null) 'queue': queue,
     'version': 1,
     'manual': manual,
     if (!identical(original, lines)) 'timeline': Timeline.encode(lines),
@@ -342,7 +346,9 @@ class Lesson {
   }
 
   Future<void> write() async {
-    if (!await prefs.setString(key, export())) throw StateError('无法保存跟读记录');
+    if (!await prefs.setString(key, export(local: true))) {
+      throw StateError('无法保存跟读记录');
+    }
   }
 
   List<Clip> buildClips(Map setup, {List<Sentence>? source}) => schedule(
