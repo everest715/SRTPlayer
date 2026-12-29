@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/audio/audio_player_service.dart';
 import '../../../models/sentence.dart';
 import '../../../providers/app_providers.dart';
+import '../../favorites/domain/favorites_notifier.dart';
 import 'player_state.dart';
 
 final playerProvider = AsyncNotifierProvider<PlayerNotifier, PlayerState>(
@@ -31,6 +32,21 @@ class PlayerNotifier extends AsyncNotifier<PlayerState> {
       _disposed = true;
       _generation++;
       _detach();
+    });
+    ref.listen(favoritesProvider, (_, marks) {
+      final s = state.valueOrNull;
+      if (s == null) return;
+      state = AsyncData(
+        s.copyWith(
+          sentences: [
+            for (final line in s.sentences)
+              if (marks.containsKey(line.id))
+                line.copyWith(markStatus: marks[line.id])
+              else
+                line,
+          ],
+        ),
+      );
     });
     return const PlayerState(audioFileId: -1);
   }

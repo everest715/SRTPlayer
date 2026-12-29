@@ -18,6 +18,7 @@ import 'package:srt_player/providers/app_providers.dart';
 import 'package:srt_player/features/player/domain/player_notifier.dart';
 import 'package:srt_player/features/player/domain/player_state.dart';
 import 'package:srt_player/features/player/presentation/player_screen.dart';
+import 'package:srt_player/features/favorites/domain/favorites_notifier.dart';
 
 class Sound extends Fake implements AudioPlayerService {
   final pos = StreamController<Duration>.broadcast(sync: true);
@@ -222,6 +223,14 @@ void main() {
     expect(lines.marked, isEmpty);
     expect(sound.starts, [0]);
     expect(sound.pos.hasListener, isFalse);
+  });
+  test('B09 marker updates player model', () async {
+    await load();
+    await c
+        .read(favoritesProvider.notifier)
+        .setMarkStatus(100, MarkStatus.focus);
+    expect(lines.mark, MarkStatus.focus);
+    expect(getState().currentSentence!.markStatus, MarkStatus.focus);
   });
   testWidgets('B07 invalid duration renders safely', (t) async {
     lines.end = 0;

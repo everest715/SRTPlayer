@@ -105,7 +105,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                         notifier.playSentence(index);
                       },
                       onDoubleTap: () => notifier.toggleLooping(index),
-                      onLongPress: () => _showSentenceMenu(context, sentence.id),
+                      onLongPress: () =>
+                          _showSentenceMenu(context, sentence, index),
                     );
                   },
                 ),
@@ -153,11 +154,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     );
   }
 
-  void _showSentenceMenu(BuildContext context, int? sentenceId) {
-    if (sentenceId == null) return;
-    showModalBottomSheet(
+  Future<void> _showSentenceMenu(
+    BuildContext context,
+    Sentence line,
+    int index,
+  ) async {
+    if (line.id == null) return;
+    await showModalBottomSheet<bool>(
       context: context,
-      builder: (_) => MarkBottomSheet(sentenceId: sentenceId),
+      builder: (_) =>
+          MarkBottomSheet(sentenceId: line.id!, initial: line.markStatus),
     );
   }
 }
