@@ -2,22 +2,6 @@ import 'package:flutter/material.dart';
 import '../../models/sentence.dart';
 import 'plan.dart';
 
-List<Cue> inRange(List<Cue> words, int start, int end) {
-  int lo = 0, hi = words.length;
-  while (lo < hi) {
-    final mid = (lo + hi) ~/ 2;
-    if (words[mid].start < start) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
-    }
-  }
-  return [
-    for (int k = lo; k < words.length && words[k].start < end; k++)
-      if (words[k].end <= end) words[k],
-  ];
-}
-
 List<Cue> estimate(String text, int start, int end) {
   final tokens = RegExp(r'\S+').allMatches(text).toList();
   if (tokens.isEmpty || end - start < tokens.length) return [];

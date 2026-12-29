@@ -271,7 +271,7 @@ class Lesson {
       if (compatible) {
         final prior = buildClips(setup);
         if (Plan.parse(setup['plan']).unit == UnitKind.phrase) {
-          setup['phrases'] = edited.phrases.map((c) => c.toJson()).toList();
+          setup['phrases'] = _drills(edited).map((c) => c.toJson()).toList();
         }
         final revised = buildClips(setup, source: edited.lines);
         compatible =
@@ -354,11 +354,12 @@ class Lesson {
     phrases: Cue.parse(setup['phrases']),
     only: setup['only'] == null ? null : Set<int>.from(setup['only']),
   );
-  List<Cue> get drills {
-    if (manual || phrases.isNotEmpty) return phrases;
+  List<Cue> get drills => _drills(timeline);
+  List<Cue> _drills(Timeline source) {
+    if (manual || source.phrases.isNotEmpty) return source.phrases;
     final out = <Cue>[];
-    for (final line in lines) {
-      final parts = Groups(line, words).phrases;
+    for (final line in source.lines) {
+      final parts = Groups(line, source.words).phrases;
       if (parts.isNotEmpty &&
           (out.isEmpty || out.last.end <= parts.first.start)) {
         out.addAll(parts);

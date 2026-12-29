@@ -594,4 +594,30 @@ void main() {
       9100,
     );
   });
+  test(
+    'advance caption provides a real lead even when preparation is off',
+    () async {
+      final plan = Plan('提前', [
+        const Round(Practice.shadow, 1, Prompt.full, 100, -500),
+      ], ready: 0);
+      final task = Training(
+        e,
+        lines,
+        plan,
+        schedule(lines, plan),
+        {},
+        Progress(),
+        () {},
+      );
+      task.resume();
+      expect(task.p.phase, Phase.ready);
+      expect(task.p.remaining, 500);
+      expect(task.waitingForCaption, false);
+      task.skipWait();
+      await tick();
+      expect(task.captionPosition, 500);
+      await task.close();
+      task.dispose();
+    },
+  );
 }

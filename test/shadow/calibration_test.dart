@@ -201,4 +201,22 @@ void main() {
     expect(progress.loops, 5);
     expect(progress.offset, 200);
   });
+  test('auto phrase resume is rebuilt after calibration and reload', () async {
+    final source = [lines.first.copyWith(text: 'Good, morning')];
+    final lesson = Lesson(file, source, book.prefs);
+    final plan = Plan.presets()[1]..unit = UnitKind.phrase;
+    final setup = lesson.begin(plan, 0, 0, null);
+    setup['progress'] =
+        (Progress()
+              ..cursor = 2
+              ..phase = Phase.audio
+              ..offset = 150)
+            .toJson();
+    expect(lesson.buildClips(setup).length, 12);
+    await lesson.calibrate(lesson.timeline.shift(50));
+    final loaded = Lesson(file, source, book.prefs);
+    expect(loaded.saved!['progress']['cursor'], 2);
+    expect(loaded.buildClips(loaded.saved!).first.start, 150);
+    expect(loaded.buildClips(loaded.saved!).length, 12);
+  });
 }

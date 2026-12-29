@@ -246,6 +246,22 @@ class Cue {
   }
 }
 
+List<Cue> inRange(List<Cue> words, int start, int end) {
+  int lo = 0, hi = words.length;
+  while (lo < hi) {
+    final mid = (lo + hi) ~/ 2;
+    if (words[mid].start < start) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return [
+    for (int k = lo; k < words.length && words[k].start < end; k++)
+      if (words[k].end <= end) words[k],
+  ];
+}
+
 class Clip {
   final int first, last, start, end, round, cycle;
   final Round rule;
@@ -355,13 +371,11 @@ List<Clip> schedule(
     for (final (k, i) in selected.indexed) {
       if (k % plan.groupSize == 0) groupStart = i;
       if (plan.unit == UnitKind.phrase) {
-        final pieces = phrases
-            .where(
-              (c) =>
-                  c.start >= lines[i].startTimeMs &&
-                  c.end <= lines[i].endTimeMs,
-            )
-            .toList();
+        final pieces = inRange(
+          phrases,
+          lines[i].startTimeMs,
+          lines[i].endTimeMs,
+        );
         void drill(Cue cue) {
           for (final (r, rule) in plan.rounds.indexed) {
             emit(i, i, rule, r, cycle, phrase: cue);
