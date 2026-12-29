@@ -240,9 +240,10 @@ class PlayerNotifier extends AsyncNotifier<PlayerState> {
   Future<void> prevSentence() =>
       playSentence(state.requireValue.currentSentenceIndex - 1);
 
-  void toggleLooping() {
+  void toggleLooping([int? index]) {
     final s = state.requireValue;
-    final loop = !s.looping;
+    final other = index != null && index != s.currentSentenceIndex;
+    final loop = other || !s.looping;
     state = AsyncData(
       s.copyWith(
         looping: loop,
@@ -253,6 +254,7 @@ class PlayerNotifier extends AsyncNotifier<PlayerState> {
             : PlayerPlaybackStatus.playing,
       ),
     );
+    if (other || (index != null && loop && !s.isPlaying)) playSentence(index);
   }
 
   void toggleContinuousPlay() {

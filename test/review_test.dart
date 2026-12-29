@@ -161,6 +161,16 @@ void main() {
   tearDown(() {
     c.dispose();
   });
+  testWidgets('B01 double tap loops selected sentence', (t) async {
+    await page(t);
+    await t.tap(find.text('line1'));
+    await t.pump(const Duration(milliseconds: 80));
+    await t.tap(find.text('line1'));
+    await t.pumpAndSettle();
+    expect(getState().currentSentenceIndex, 1);
+    expect(getState().status, PlayerPlaybackStatus.looping);
+    expect(sound.starts, [2000]);
+  });
   testWidgets('B02 restores sentence 81 and its position', (t) async {
     await progress.upsert(1, 80, 160700);
     await page(t);

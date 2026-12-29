@@ -104,7 +104,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                       onTap: () {
                         notifier.playSentence(index);
                       },
-                      onDoubleTap: () => notifier.toggleLooping(),
+                      onDoubleTap: () => notifier.toggleLooping(index),
                       onLongPress: () => _showSentenceMenu(context, sentence.id),
                     );
                   },
