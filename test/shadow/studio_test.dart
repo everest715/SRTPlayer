@@ -1,3 +1,4 @@
+import 'package:srt_player/features/player/presentation/speed_bottom_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -85,4 +86,28 @@ void main() {
       task.dispose();
     },
   );
+  testWidgets('all speed choices remain accessible in a short bottom sheet', (
+    tester,
+  ) async {
+    double? picked;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 320,
+            height: 160,
+            child: SpeedBottomSheet(
+              currentSpeed: 1,
+              onSpeedSelected: (speed) => picked = speed,
+            ),
+          ),
+        ),
+      ),
+    );
+    final target = find.text('2.0x');
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
+    await tester.tap(target);
+    expect(picked, 2);
+  });
 }
