@@ -34,24 +34,15 @@ class Record {
   };
 }
 
-class Progress {
-  int cursor = 0, offset = 0, remaining = 0, elapsed = 0, bonus = 0;
+class RoundPosition {
+  int offset = 0, remaining = 0;
   Phase phase = Phase.ready;
   bool repeat = false, assisted = false;
-  Prompt? promptOverride;
   int? startLine;
   double? overrideRate, lowestRate;
-  final finished = <int>{},
-      normal = <int>{},
-      hidden = <int>{},
-      partial = <int>{};
-  Progress();
-  Progress.parse(Map m) {
-    cursor = m['cursor'];
+  void restorePosition(Map m) {
     offset = m['offset'];
     remaining = m['remaining'];
-    elapsed = m['elapsed'];
-    bonus = m['bonus'];
     phase = Phase.values.byName(m['phase']);
     repeat = m['repeat'];
     startLine = m['startLine'];
@@ -63,6 +54,43 @@ class Progress {
       }
     }
     assisted = m['assisted'] ?? false;
+  }
+
+  Map<String, dynamic> positionJson() => {
+    'offset': offset,
+    'remaining': remaining,
+    'phase': phase.name,
+    'repeat': repeat,
+    'startLine': startLine,
+    'overrideRate': overrideRate,
+    'lowestRate': lowestRate,
+    'assisted': assisted,
+  };
+}
+
+class Progress extends RoundPosition {
+  int cursor = 0, elapsed = 0, bonus = 0, loops = 0;
+  int? loopLine;
+  RoundPosition? suspended;
+  Prompt? promptOverride;
+  final finished = <int>{},
+      normal = <int>{},
+      hidden = <int>{},
+      partial = <int>{};
+  Progress();
+  Progress.parse(Map m) {
+    restorePosition(m);
+    cursor = m['cursor'];
+    elapsed = m['elapsed'];
+    bonus = m['bonus'];
+    loops = m['loops'] ?? 0;
+    loopLine = m['loopLine'];
+    if (loopLine != null) {
+      suspended = RoundPosition()..restorePosition(m['suspended']);
+      if (loops < 0 || suspended!.phase == Phase.done) {
+        throw const FormatException('循环记录无效');
+      }
+    }
     if (m['promptOverride'] != null) {
       promptOverride = Prompt.values.byName(m['promptOverride']);
     }
@@ -72,17 +100,13 @@ class Progress {
     hidden.addAll(List<int>.from(m['hidden']));
   }
   Map<String, dynamic> toJson() => {
+    ...positionJson(),
     'cursor': cursor,
-    'offset': offset,
-    'remaining': remaining,
     'elapsed': elapsed,
-    'phase': phase.name,
     'bonus': bonus,
-    'repeat': repeat,
-    'startLine': startLine,
-    'overrideRate': overrideRate,
-    'lowestRate': lowestRate,
-    'assisted': assisted,
+    'loops': loops,
+    'loopLine': loopLine,
+    'suspended': suspended?.positionJson(),
     'promptOverride': promptOverride?.name,
     'finished': finished.toList(),
     'partial': partial.toList(),
@@ -121,6 +145,19 @@ class Training extends ChangeNotifier {
 
   Clip _activeClip() {
     final c = scheduled, first = p.startLine;
+    final loop = p.loopLine;
+    if (loop != null) {
+      final line = lines[loop];
+      return Clip(
+        loop,
+        loop,
+        line.startTimeMs,
+        c.phrase == null ? min(line.endTimeMs, c.end) : line.endTimeMs,
+        Round(Practice.shadow, c.rule.speed, c.rule.prompt),
+        c.round,
+        c.cycle,
+      );
+    }
     if (first == null || first == c.first) return c;
     return Clip(
       first,
@@ -363,6 +400,7 @@ class Training extends ChangeNotifier {
     final c = clip;
     if (p.repeat) {
       p.bonus++;
+      if (looping) p.loops++;
     } else if (c.first == scheduled.first) {
       p.finished.add(p.cursor);
     } else if (!c.review && c.round == plan.rounds.length - 1) {
@@ -393,7 +431,49 @@ class Training extends ChangeNotifier {
     _wait(Phase.tail, plan.tail);
   }
 
+  bool get looping => p.loopLine != null;
+
+  void toggleLoop() {
+    if (done || _closed) return;
+    final play = running;
+    _cancel();
+    if (looping) {
+      _leaveLoop();
+    } else {
+      p.suspended = RoundPosition()..restorePosition(p.positionJson());
+      p.loopLine = sentence;
+      p.loops = 0;
+      p.repeat = true;
+      p.phase = Phase.ready;
+      p.remaining = plan.ready;
+      p.offset = 0;
+      p.lowestRate = null;
+      p.assisted = false;
+      _clip = _activeClip();
+    }
+    running = false;
+    if (play) {
+      resume();
+    } else {
+      _command((_) => audio.pause());
+      _update();
+    }
+  }
+
+  void _leaveLoop() {
+    if (!looping) return;
+    p.restorePosition(p.suspended!.positionJson());
+    p.suspended = null;
+    p.loopLine = null;
+    p.loops = 0;
+    _clip = _activeClip();
+  }
+
   void _advance() {
+    if (looping) {
+      _move(p.cursor, Phase.ready, plan.ready, repeat: true);
+      return;
+    }
     if (p.repeat && !p.finished.contains(p.cursor)) {
       _move(p.cursor, Phase.ready, 0, startLine: p.startLine);
       return;
@@ -441,6 +521,7 @@ class Training extends ChangeNotifier {
   bool get continuous => scheduled.first != scheduled.last;
 
   void next() {
+    _leaveLoop();
     if (continuous && sentence < scheduled.last) {
       _move(p.cursor, Phase.ready, plan.ready, startLine: sentence + 1);
       return;
@@ -462,6 +543,7 @@ class Training extends ChangeNotifier {
   }
 
   void restart({bool previous = false}) {
+    _leaveLoop();
     if (continuous) {
       final line = max(scheduled.first, sentence - (previous ? 1 : 0));
       _move(p.cursor, Phase.ready, plan.ready, startLine: line);

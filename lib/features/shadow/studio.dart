@@ -762,9 +762,10 @@ class _PracticeViewState extends State<PracticeView>
         Phase.gap => '下一句',
         _ => c.label ?? modes[c.rule.practice.index],
       };
-      final counter =
-          c.label ??
-          '${c.phrase == null ? '' : '意群 · '}第 ${c.round + 1}/${t.plan.rounds.length} 遍';
+      final counter = t.looping
+          ? '无限跟读 · 已练 ${p.loops} 遍'
+          : c.label ??
+                '${c.phrase == null ? '' : '意群 · '}第 ${c.round + 1}/${t.plan.rounds.length} 遍';
       if (t.done) {
         final completed = <int>{
           ...p.partial,
@@ -885,7 +886,7 @@ class _PracticeViewState extends State<PracticeView>
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Text(
-                              '${p.repeat ? '加练 · ' : ''}$counter   ·   ${t.speed}×${t.plan.cycles > 1 ? '   ·   第 ${c.cycle + 1} 轮' : ''}',
+                              '${p.repeat && !t.looping ? '加练 · ' : ''}$counter   ·   ${t.speed}×${t.plan.cycles > 1 ? '   ·   第 ${c.cycle + 1} 轮' : ''}',
                               style: theme.textTheme.titleMedium,
                             ),
                             if (prompt == Prompt.full && i > 0)
@@ -951,7 +952,11 @@ class _PracticeViewState extends State<PracticeView>
                                 children: [
                                   OutlinedButton(
                                     onPressed: t.again,
-                                    child: Text(t.continuous ? '重放本段' : '再来一次'),
+                                    child: Text(
+                                      t.continuous && !t.looping
+                                          ? '重放本段'
+                                          : '再来一次',
+                                    ),
                                   ),
                                   OutlinedButton(
                                     onPressed: () => t.restart(),
@@ -1000,6 +1005,13 @@ class _PracticeViewState extends State<PracticeView>
                           ? null
                           : () => t.changeSpeed(speeds[t.speedIndex + 1]),
                       icon: const Icon(Icons.add_circle_outline),
+                    ),
+                    IconButton.filledTonal(
+                      tooltip: t.looping ? '退出无限跟读，继续原进度' : '无限跟读本句',
+                      onPressed: t.toggleLoop,
+                      isSelected: t.looping,
+                      selectedIcon: const Icon(Icons.repeat_one_on),
+                      icon: const Icon(Icons.repeat_one),
                     ),
                   ],
                 ),

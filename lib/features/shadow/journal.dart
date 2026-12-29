@@ -102,25 +102,32 @@ class Lesson {
         throw const FormatException('训练进度无效');
       }
       final c = steps[p.cursor];
-      final start = p.startLine ?? c.first;
-      if (start < c.first || start > c.last) {
-        throw const FormatException('连读起点无效');
+      void checkPosition(RoundPosition pos, {int? loop}) {
+        final start = loop ?? pos.startLine ?? c.first;
+        if (start < c.first || start > c.last) {
+          throw const FormatException('连读起点无效');
+        }
+        final length = loop != null
+            ? lines[loop].endTimeMs - lines[loop].startTimeMs
+            : start == c.first
+            ? c.length
+            : c.end - lines[start].startTimeMs;
+        final limit = pos.phase == Phase.answer
+            ? (length / (pos.overrideRate ?? c.rule.speed)).ceil()
+            : 5000;
+        if (length <= 0 ||
+            pos.offset < 0 ||
+            pos.offset > length ||
+            pos.remaining < 0 ||
+            pos.remaining > limit ||
+            p.elapsed < 0 ||
+            p.bonus < 0) {
+          throw const FormatException('训练时间或次数无效');
+        }
       }
-      final length = start == c.first
-          ? c.length
-          : c.end - lines[start].startTimeMs;
-      final limit = p.phase == Phase.answer
-          ? (length / (p.overrideRate ?? c.rule.speed)).ceil()
-          : 5000;
-      if (length <= 0 ||
-          p.offset < 0 ||
-          p.offset > length ||
-          p.remaining < 0 ||
-          p.remaining > limit ||
-          p.elapsed < 0 ||
-          p.bonus < 0) {
-        throw const FormatException('训练时间或次数无效');
-      }
+
+      checkPosition(p, loop: p.loopLine);
+      if (p.suspended != null) checkPosition(p.suspended!);
     }
     final history = m['historyMs'] ?? 0;
     if (history is! int || history < 0) throw const FormatException('练习时长无效');

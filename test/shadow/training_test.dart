@@ -336,4 +336,61 @@ void main() {
       task.dispose();
     },
   );
+  test(
+    'loops beyond 20 repetitions, then restores the interrupted step',
+    () async {
+      t.resume();
+      await tick();
+      e.pos.add(const Duration(milliseconds: 245));
+      await tick();
+      t.toggleLoop();
+      await tick();
+      expect(t.clip.rule.practice, Practice.shadow);
+      for (int i = 0; i < 22; i++) {
+        e.end.add(null);
+        await tick();
+      }
+      t.pause();
+      final snapshot = Progress.parse(t.p.toJson());
+      expect(snapshot.loops, 22);
+      expect(snapshot.suspended!.offset, 245);
+      expect(t.p.finished, isEmpty);
+      t.toggleLoop();
+      expect(t.running, isFalse);
+      t.resume();
+      await tick();
+      expect(e.played.last, 245);
+      expect(t.clip.rule.practice, Practice.listen);
+      t.toggleLoop();
+      t.next();
+      await tick();
+      expect(t.looping, isFalse);
+      expect(t.sentence, 1);
+    },
+  );
+  test('loops only the active line of continuous playback', () async {
+    final plan = Plan.presets()[4];
+    final task = Training(
+      e,
+      lines,
+      plan,
+      schedule(lines, plan),
+      {},
+      Progress(),
+      () {},
+    );
+    task.resume();
+    await tick();
+    e.pos.add(const Duration(milliseconds: 1240));
+    await tick();
+    task.toggleLoop();
+    await tick();
+    expect(task.clip.start, 1000);
+    expect(task.clip.end, 2000);
+    task.toggleLoop();
+    await tick();
+    expect(e.played.last, 1240);
+    await task.close();
+    task.dispose();
+  });
 }
