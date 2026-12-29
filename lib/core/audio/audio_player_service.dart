@@ -7,6 +7,15 @@ class AudioPlayerService {
   final _player = AudioPlayer(handleInterruptions: false);
   final _subscriptions = <StreamSubscription>[];
   Duration _offset = Duration.zero;
+  final _interruptions = StreamController<void>.broadcast();
+  Stream<void> get interruptions => _interruptions.stream;
+  int _interruptionId = 0;
+
+  void _interrupt() {
+    _interruptionId++;
+    _interruptions.add(null);
+    unawaited(pause());
+  }
 
   // The engine reports clip-relative positions. The UI and DB use file time.
   Stream<Duration> get positionStream =>
@@ -23,13 +32,11 @@ class AudioPlayerService {
       await session.configure(const AudioSessionConfiguration.speech());
       _subscriptions.add(
         session.interruptionEventStream.listen((e) {
-          if (e.begin) pause();
+          if (e.begin) _interrupt();
         }),
       );
       _subscriptions.add(
-        session.becomingNoisyEventStream.listen((_) {
-          pause();
-        }),
+        session.becomingNoisyEventStream.listen((_) => _interrupt()),
       );
     }
     _offset = Duration.zero;
@@ -37,6 +44,7 @@ class AudioPlayerService {
   }
 
   Future<void> playSegment(int startMs, int endMs, {int? fromMs}) async {
+    final id = _interruptionId;
     await pause();
     _offset = Duration(milliseconds: startMs);
     await _player.setClip(
@@ -45,7 +53,7 @@ class AudioPlayerService {
     );
     if (fromMs != null && fromMs > startMs) await seekTo(fromMs);
     // play completes only at pause or EOF.
-    unawaited(_player.play());
+    if (id == _interruptionId) unawaited(_player.play());
   }
 
   Future<void> pause() => _player.pause();
@@ -56,6 +64,7 @@ class AudioPlayerService {
     for (final sub in _subscriptions) {
       await sub.cancel();
     }
+    await _interruptions.close();
     await _player.dispose();
   }
 }

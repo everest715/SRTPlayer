@@ -7,6 +7,9 @@ import 'package:srt_player/models/sentence.dart';
 
 class Engine extends Fake implements AudioPlayerService {
   final played = <int>[], rates = <double>[];
+  final interrupted = StreamController<void>.broadcast();
+  @override
+  Stream<void> get interruptions => interrupted.stream;
   final end = StreamController<void>.broadcast(),
       pos = StreamController<Duration>.broadcast(),
       playing = StreamController<bool>.broadcast();
@@ -20,6 +23,7 @@ class Engine extends Fake implements AudioPlayerService {
   Future<void> pause() async {}
   @override
   Future<void> dispose() async {
+    await interrupted.close();
     await end.close();
     await pos.close();
     await playing.close();
@@ -262,4 +266,22 @@ void main() {
     await task.close();
     task.dispose();
   });
+  test(
+    'headset disconnection pauses a silent countdown until explicit resume',
+    () async {
+      plan.ready = 2000;
+      t.resume();
+      e.interrupted.add(null);
+      await tick();
+      expect(t.running, isFalse);
+      expect(t.p.phase, Phase.ready);
+      t.skipWait();
+      await tick();
+      expect(e.played, isEmpty);
+      t.resume();
+      t.skipWait();
+      await tick();
+      expect(e.played, [0]);
+    },
+  );
 }

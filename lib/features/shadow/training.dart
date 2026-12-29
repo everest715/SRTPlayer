@@ -94,7 +94,10 @@ class Training extends ChangeNotifier {
     if (p.cursor < 0 || p.cursor >= clips.length) {
       throw const FormatException('训练记录超出范围');
     }
+    // Interruptions must also pause the countdown while the player is silent.
+    _interruption = audio.interruptions.listen((_) => pause());
   }
+  late final StreamSubscription<void> _interruption;
   final AudioPlayerService audio;
   final List<Sentence> lines;
   final Plan plan;
@@ -473,6 +476,7 @@ class Training extends ChangeNotifier {
     pause();
     _closed = true;
     _cancel();
+    unawaited(_interruption.cancel());
     await _queue;
     await audio.dispose();
   }
